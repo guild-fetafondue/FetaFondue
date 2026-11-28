@@ -404,7 +404,7 @@ function B.SetLoading(v) loading = v and true or false end
 
 ---------------------------------------------------------------------------
 -- A guild invite sent with the game's own invite (the guild window, /ginvite, a macro): the invite cannot be stopped, but the
--- person who sent it is told at once when the name is on the list. (Invites from the Management button are checked before.)
+-- person who sent it is told at once when the name is on the list.
 ---------------------------------------------------------------------------
 function B.OnGuildInvite(name)
     local e = type(name) == "string" and B.Find(name)

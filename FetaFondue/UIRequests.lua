@@ -5,7 +5,7 @@ local Gold, Gray, Shifted, OpenChatWith, LinkRecipe, ShowRecipeHover, BOX_BACKDR
     K.Gold, K.Gray, K.Shifted, K.OpenChatWith, K.LinkRecipe, K.ShowRecipeHover, K.BOX_BACKDROP
 
 ---------------------------------------------------------------------------
--- Right-click menu for a guildie: whisper, invite and (with the guild rank for it) guild kick
+-- Right-click menu for a guildie: inspect, whisper, invite to group
 ---------------------------------------------------------------------------
 local menuCatcher = CreateFrame("Button", nil, UIParent)
 menuCatcher:SetAllPoints(UIParent)
@@ -72,8 +72,6 @@ local function InviteToGroup(name)
     end
 end
 
--- Addons are not allowed to remove guildies themselves, so "Guild kick" opens the chat box with the
--- command typed in: you only have to press Enter.
 local function OpenMenu(titleText, entries)
     entries[#entries + 1] = { text = "Cancel" }
     GameTooltip:Hide()
@@ -130,9 +128,6 @@ local function OpenMemberMenu(m, classColoredName)
         { text = "Invite to group", action = function() InviteToGroup(m.fullName) end },
     }
     for _, e in ipairs(AltEntries(m)) do entries[#entries + 1] = e end
-    if CanGuildRemove and CanGuildRemove() then
-        entries[#entries + 1] = { text = "|cffff5050Guild kick|r", action = function() OpenChatWith("/gkick " .. m.fullName) end }
-    end
     OpenMenu(classColoredName, entries)
 end
 

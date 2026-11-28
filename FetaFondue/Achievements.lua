@@ -116,6 +116,20 @@ function A.Holders(key)
     return out
 end
 
+-- Awards the admin took away (/ff resetach): key|guid = the time of the removal. A claim for that character that is not newer than the
+-- removal is refused, so an old copy that is still going around cannot bring it back. (Something earned later is a new claim and counts.)
+local function RevokedStore()
+    local g = ns.guildName
+    local gd = ns.DB and g and ns.DB.guilds[g]
+    if not gd then return nil end
+    gd.achRevoked = gd.achRevoked or {}
+    return gd.achRevoked
+end
+function A.RevokedAt(key, guid)
+    local r = RevokedStore()
+    return r and r[tostring(key) .. "|" .. tostring(guid)] or nil
+end
+
 -- Somebody who joined the guild AFTER the day he earned something did not earn it for the guild. Only a join date that is known exactly counts
 -- (the 5 November default is a guess: there the character stays eligible), and the comparison is by day.
 function A.Eligible(guid, ts)
@@ -181,6 +195,8 @@ function A.Record(key, guid, name, ts, quiet, timeKnown)
     if not ts or ts < 1100000000 or ts > ns.Time() + 2 * 86400 then return false end
     if type(guid) ~= "string" or guid == "" then return false end
     if not A.Eligible(guid, ts) then return false end
+    local revoked = A.RevokedAt(key, guid)
+    if revoked and ts <= revoked then return false end
     if not timeKnown and A.LateClaim(key, guid) then return false end
     name = tostring(name or "?"):gsub("[|]", ""):sub(1, 40)
     store[key] = store[key] or {}
@@ -213,6 +229,58 @@ function A.Record(key, guid, name, ts, quiet, timeKnown)
         end
     end
     if A.OnChanged then A.OnChanged() end
+    return true
+end
+
+-- Take an award away from one character (the admin's decision, heard from the admin). The removal is remembered (see RevokedAt).
+function A.Revoke(key, guid, at)
+    local rs = RevokedStore()
+    if not (byKey[key] and key ~= "L:ANY:60" and rs and type(guid) == "string" and guid ~= "") then return false end
+    at = tonumber(at)
+    if not at or at < 1100000000 or at > ns.Time() + 86400 then return false end
+    local id = key .. "|" .. guid
+    local changed = false
+    if not rs[id] or rs[id] < at then rs[id] = at changed = true end
+    local store = Store()
+    local held = store and store[key] and store[key][guid]
+    if held and held.ts <= at then store[key][guid] = nil changed = true end
+    if changed and A.OnChanged then A.OnChanged() end
+    return changed
+end
+
+-- /ff resetach <key> [character name]: only the admin. Without a name it lists who holds the award.
+function A.AdminReset(arg)
+    if not ns.IsAdmin() then ns.Print("Only the admin can reset an achievement.") return false end
+    local key, who = tostring(arg or ""):match("^%s*(%S+)%s*(.-)%s*$")
+    if not key then
+        ns.Print("Usage: /ff resetach <achievement key> <character name>  (for example /ff resetach P:164:300 Rogueman). Without the name it lists who holds it.")
+        return false
+    end
+    key = key:upper()
+    if not byKey[key] or key == "L:ANY:60" then
+        ns.Print("Unknown achievement key: " .. key .. ". /ff achievements lists the keys that are held (for example P:164:300 = Blacksmithing 300, L:ROGUE:60 = Master Rogue).")
+        return false
+    end
+    local holders = A.Holders(key)
+    if who == "" then
+        local names = {}
+        for _, h in ipairs(holders) do names[#names + 1] = tostring(h.name) end
+        ns.Print(("%s is held by: %s"):format(key, #names > 0 and table.concat(names, ", ") or "nobody"))
+        return false
+    end
+    local want, found = ns.Squash(who), {}
+    for _, h in ipairs(holders) do
+        if ns.Squash(h.name) == want then found[#found + 1] = h end
+    end
+    if #found ~= 1 then
+        ns.Print(#found == 0 and ("%s does not hold %s here. /ff resetach %s lists the holders."):format(who, key, key)
+            or ("More than one character is called %s for %s: nothing was changed."):format(who, key))
+        return false
+    end
+    local at = ns.Time()
+    A.Revoke(key, found[1].guid, at)
+    if ns.Sync and ns.Sync.SendAchievementRevoke then ns.Sync.SendAchievementRevoke(key, found[1].guid, at) end
+    ns.Print(("%s no longer holds %s. Everybody with the addon is told (and again every hour while you are online)."):format(found[1].name, key))
     return true
 end
 
@@ -612,6 +680,13 @@ function A.AdvertiseOwn()
     for key, holders in pairs(Store() or {}) do
         local mine = holders[ns.myGUID]
         if mine and ns.Sync and ns.Sync.SendAchievement then ns.Sync.SendAchievement(key, mine.ts, ns.myGUID, mine.name, mine.time) end
+    end
+    -- the admin also repeats what he took away, so guildmates who were away hear it
+    if ns.IsAdmin() and ns.Sync and ns.Sync.SendAchievementRevoke then
+        for id, at in pairs(RevokedStore() or {}) do
+            local key, guid = id:match("^(.-)|(.+)$")
+            if key and guid then ns.Sync.SendAchievementRevoke(key, guid, at) end
+        end
     end
 end
 

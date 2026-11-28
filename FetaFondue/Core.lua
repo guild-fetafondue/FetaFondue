@@ -143,10 +143,10 @@ function ns.CheckAnnouncement() ShowIfOlder() end
 
 -- where in our code we were when something happened: the call stack, shortened
 local function StackText()
-    local ok, s = pcall(function() return debugstack and debugstack(3, 12, 0) end)
+    local ok, s = pcall(function() return debugstack and debugstack(3, 22, 0) end)
     if not ok or type(s) ~= "string" then return "" end
     s = s:gsub("[Ii]nterface\\[Aa]dd[Oo]ns\\", ""):gsub("[|]", "/")
-    return s:sub(1, 800)
+    return s:sub(1, 1800)
 end
 ns.StackText = StackText
 
@@ -590,18 +590,6 @@ function ns.GetAltLinks()
     end
     gd.altLinks = gd.altLinks or {}
     return gd.altLinks
-end
-
--- who may guild-invite: rank 4 and higher only (rank index 0-3: guild master ... Big Feta). The game's own answer (CanGuildInvite)
--- is not used any more: it said yes for ranks that cannot actually invite.
-ns.INVITE_MAX_RANK_INDEX = 3
-function ns.CanInviteToGuild()
-    local ok = false
-    pcall(function()
-        local e = ns.myGUID and ns.GetRoster().byGUID[ns.myGUID]
-        if e and e.rankIndex ~= nil and e.rankIndex <= ns.INVITE_MAX_RANK_INDEX then ok = true end
-    end)
-    return ok
 end
 
 -- The officer ranks of this guild: guild master (index 0) and the three ranks below it. Whoever the game lets change officer
@@ -1050,6 +1038,8 @@ SlashCmdList["FETAFONDUE"] = function(input)
         ns.Stats.AddRaidBoss(input)
     elseif cmd == "achievements" then
         if ns.Achievements then ns.Achievements.Diagnose() end
+    elseif cmd == "resetach" then
+        if ns.Achievements then ns.Achievements.AdminReset((input or ""):match("^%s*%S+%s*(.*)$")) end
     elseif cmd == "blocked" then
         local log = DB.blockedLog or {}
         ns.Print(("Blocked actions logged: %d (this session: %d)"):format(#log, ns.blocked.count))
@@ -1058,7 +1048,7 @@ SlashCmdList["FETAFONDUE"] = function(input)
             local n = 0
             for line in tostring(b.stack or ""):gmatch("[^\n]+") do
                 n = n + 1
-                if n > 7 then break end
+                if n > 20 then break end      -- (1.1.3: was 7: the lines under our own recorder, the ones that name the caller, were cut off)
                 ns.Print("      " .. line)
             end
         end
@@ -1160,6 +1150,6 @@ SlashCmdList["FETAFONDUE"] = function(input)
             ns.Print("Usage: /ff addboss <final boss name>")
         end
     else
-        ns.Print("Commands: /ff (open/close), /ff sweatshop, /ff welcome, /ff scan, /ff sync, /ff stats, /ff login, /ff whoami, /ff shitlist, /ff blocked, /ff achievements, /ff toast [on|off], /ff raids, /ff addraidboss <onyxia|hyjal|barrow> <boss name or id>, /ff addraidid <onyxia|hyjal|barrow> <instance id>, /ff raidcrit <raid> <ignore|use> <step number>, /ff invitelog, /ff taint [off], /ff debug, /ff cds, /ff statprobe, /ff probe, /ff talentprobe [view [specID]], /ff demo, /ff addzone <dungeon|raid|capital> <zone>, /ff addboss <name>")
+        ns.Print("Commands: /ff (open/close), /ff sweatshop, /ff welcome, /ff scan, /ff sync, /ff stats, /ff login, /ff whoami, /ff shitlist, /ff blocked, /ff achievements, /ff resetach (admin), /ff toast [on|off], /ff raids, /ff addraidboss <onyxia|hyjal|barrow> <boss name or id>, /ff addraidid <onyxia|hyjal|barrow> <instance id>, /ff raidcrit <raid> <ignore|use> <step number>, /ff invitelog, /ff taint [off], /ff debug, /ff cds, /ff statprobe, /ff probe, /ff talentprobe [view [specID]], /ff demo, /ff addzone <dungeon|raid|capital> <zone>, /ff addboss <name>")
     end
 end

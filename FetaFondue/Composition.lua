@@ -4,7 +4,8 @@ local ns = select(2, ...)
 ---------------------------------------------------------------------------
 -- Composition planner (Management > Planner): the people of my group plus placeholder characters ("Enha Shaman") are put into
 -- raid groups, and the planner shows which raid buffs, party buffs and debuffs the composition brings (green) and which are missing (red).
--- Everything is based on the SPECIALIZATION, not only the class. The plan is mine only: it is saved on this installation, never shared.
+-- Everything is based on the SPECIALIZATION, not only the class. The plan is mine only: it is saved on this installation and is never
+-- sent to anybody by the addon; it can be copied out as a text string (Export) and loaded from one (Import), for example through Discord.
 --
 -- This file: the specializations, the table of effects (CompData below), the plan and the maths. The window is UIComposition.lua.
 -- NOTE: the table of effects (names, icons, texts, who provides what, the three groups) was read from oxm.gg/forever/comp on 2026-11-21:
@@ -170,7 +171,7 @@ end
 ---------------------------------------------------------------------------
 -- The plan (saved in my own data)
 ---------------------------------------------------------------------------
--- plan.size: 10, 20 or 40. plan.slots[i] (i = 1..40, group = ceil(i / 5)): nil, { gen = specKey } or { key = guid or name, name, class }
+-- plan.size: 10, 20 or 40. plan.slots[i] (i = 1..40, group = ceil(i / 5)): nil, { gen = specKey, label = my own name for it or nil } or { key = guid or name, name, class }
 -- plan.specs[key] = specKey: what I assigned to a character whose spec is not known (or that I changed)
 local function Plan()
     local db = ns.DB
@@ -319,7 +320,7 @@ function C.Entry(i)
     if e.gen then
         local spec = C.BY_KEY[e.gen]
         if not spec then return nil end
-        return { spec = spec.key, name = spec.gen, class = spec.class, real = false }
+        return { spec = spec.key, name = e.label or spec.gen, class = spec.class, real = false, custom = e.label ~= nil }
     end
     local m = C.byKey[e.key]
     if not m then return nil end
@@ -361,6 +362,144 @@ function C.Remove(i)
     if not p.slots[i] then return false end
     p.slots[i] = nil
     return true
+end
+
+---------------------------------------------------------------------------
+-- Own names for generic characters (right-click > Rename)
+--   A character name in Forever is up to 12 letters, a space and up to 12 letters: 25 characters at most. The name is only a
+--   label: the specialization (and so every buff and debuff) stays as it is. An empty name goes back to the standard one.
+---------------------------------------------------------------------------
+C.LABEL_MAX = 25
+
+-- characters, not bytes (a name with an accent takes two bytes)
+function C.TextLength(text)
+    local _, n = tostring(text or ""):gsub("[^\128-\191]", "")
+    return n
+end
+
+-- the first n characters
+local function CutText(text, n)
+    local count = 0
+    for pos = 1, #text do
+        local b = text:byte(pos)
+        if b < 128 or b >= 192 then
+            count = count + 1
+            if count > n then return text:sub(1, pos - 1) end
+        end
+    end
+    return text
+end
+
+-- what may stay in a name: no control characters and none of the characters the plan string and the game's escape codes use
+function C.CleanLabel(text)
+    text = tostring(text or ""):gsub("[%c|~;]", " "):gsub("%s+", " ")
+    return (text:gsub("^ ", ""):gsub(" $", ""))
+end
+
+-- give a generic character a name of my own. Returns true, or false and the reason. "" = the standard name again.
+function C.SetLabel(i, text)
+    local p = Plan()
+    local e = p.slots[i]
+    if not (e and e.gen and C.BY_KEY[e.gen]) then return false, "Only generic characters can be renamed." end
+    local clean = C.CleanLabel(text)
+    if C.TextLength(clean) > C.LABEL_MAX then
+        return false, ("A name can have %d characters at most (12 + a space + 12)."):format(C.LABEL_MAX)
+    end
+    if clean == "" or clean == C.BY_KEY[e.gen].gen then e.label = nil else e.label = clean end
+    return true
+end
+
+---------------------------------------------------------------------------
+-- Export / import: the plan as one line of text
+--   FFPLAN1;<check>;<size>;<slot>;<slot>...   a slot is  number~SPECKEY~name  (the name only when it is not the standard one).
+--   The string only knows generic characters: a real character of my group is written as his specialization with his name, and
+--   a string is never matched with the people of the group. The check is a number worked out from the rest: a string that was cut
+--   or changed on the way is refused.
+---------------------------------------------------------------------------
+local PLAN_TAG = "FFPLAN1"
+local IMPORT_MAX = 8000
+
+local function Check(body)
+    local h = 0
+    for i = 1, #body do h = (h * 31 + body:byte(i)) % 1000003 end
+    return ("%x"):format(h)
+end
+
+local function Split(text, sep)
+    local out, from = {}, 1
+    while true do
+        local at = text:find(sep, from, true)
+        if not at then out[#out + 1] = text:sub(from) break end
+        out[#out + 1] = text:sub(from, at - 1)
+        from = at + #sep
+    end
+    return out
+end
+
+-- the plan as text, how many slots it holds, and how many real characters were left out (their specialization is not known)
+function C.Export()
+    C.Refresh()
+    local p = Plan()
+    local parts, n, skipped = {}, 0, 0
+    for i = 1, p.size do
+        local e = C.Entry(i)
+        if e and not e.spec then
+            skipped = skipped + 1
+        elseif e then
+            n = n + 1
+            local label = ""
+            if e.real then
+                label = CutText(C.CleanLabel(e.name), C.LABEL_MAX)
+            elseif e.custom then
+                label = e.name
+            end
+            if label == C.BY_KEY[e.spec].gen then label = "" end
+            parts[#parts + 1] = ("%d~%s~%s"):format(i, e.spec, label)
+        end
+    end
+    local body = p.size .. ";" .. table.concat(parts, ";")
+    return ("%s;%s;%s"):format(PLAN_TAG, Check(body), body), n, skipped
+end
+
+-- Load a plan from text: generic characters only. The old plan is replaced only when the whole text is fine.
+-- Returns true and { placed, skipped }, or false and the reason.
+function C.Import(text)
+    text = tostring(text or ""):gsub("[\r\n]", ""):gsub("^%s+", ""):gsub("%s+$", "")
+    if text == "" then return false, "Paste a planner string first." end
+    if #text > IMPORT_MAX then return false, "That text is too long to be a planner string." end
+    local fields = Split(text, ";")
+    if fields[1] ~= PLAN_TAG then return false, "This is not a planner string (it should start with " .. PLAN_TAG .. ")." end
+    local size = tonumber(fields[3])
+    -- the check covers everything after it
+    local body = text:match("^" .. PLAN_TAG .. ";[^;]*;(.*)$")
+    if not (body and fields[2] == Check(body)) then return false, "The string is damaged or incomplete (copy it again)." end
+    if size ~= 10 and size ~= 20 and size ~= 40 then return false, "The size in the string is not 10, 20 or 40." end
+
+    local slots = {}
+    local res = { placed = 0, skipped = 0 }
+    for k = 4, #fields do
+        if fields[k] ~= "" then
+            local f = Split(fields[k], "~")
+            local i, specKey, label = tonumber(f[1]), f[2] or "", f[3] or ""
+            if not i or i ~= math.floor(i) or i < 1 or i > size or slots[i] or #f > 4 then
+                return false, "The string is damaged (a slot is wrong)."
+            end
+            if specKey ~= "" and not C.BY_KEY[specKey] then
+                return false, "The string has a specialization this version does not know (" .. specKey:sub(1, 20) .. ")."
+            end
+            if specKey == "" then
+                res.skipped = res.skipped + 1
+            else
+                label = CutText(C.CleanLabel(label), C.LABEL_MAX)
+                slots[i] = { gen = specKey, label = (label ~= "" and label ~= C.BY_KEY[specKey].gen) and label or nil }
+                res.placed = res.placed + 1
+            end
+        end
+    end
+    local p = Plan()
+    p.size = size
+    p.slots = slots
+    return true, res
 end
 
 -- the spec of a real character (nil = what we detect)

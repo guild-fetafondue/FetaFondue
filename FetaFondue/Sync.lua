@@ -1816,10 +1816,54 @@ local function HandleCriterion(text)
     ns.Achievements.ReceiveCriterion(key, tonumber(cid), tonumber(ts), timeKnown == "1")
 end
 
-local function HandleAchievement(text)
+-- A profession award (P:<profession>:300) is only believed from the character it is about (the sender is that character in the roster:
+-- nobody claims a Blacksmithing for somebody else). And when this client knows the character's professions and a NEW claim names one he
+-- does not have at all, it is refused. Old claims are not checked this way: somebody who changed professions keeps what he earned.
+local function ProfessionClaimOK(key, guid, ts, sender)
+    local who = sender and ns.RosterFind(ns.GetRoster(), sender)
+    if not (who and who.guid == guid) then return false end
+    local prof = key:match("^P:(%d+):")
+    local m = FindMember(guid)
+    if prof and m and (tonumber(m.profsRev) or 0) > 0 and ts and ts >= ns.Time() - 3 * 86400 then
+        local p = m.profs and m.profs[prof]
+        if not p then return false end
+    end
+    return true
+end
+
+function S.SendAchievementRevoke(key, guid, at)
+    if not (ns.IsAdmin() and ns.guildName and started and guid) then return false end
+    Enqueue(("AX|%s|%s|%d"):format(key, guid, at), "GUILD")
+    return true
+end
+
+-- AX|key|guid|time: the admin took this award away from this character (only the admin is believed)
+local function HandleAchievementRevoke(text, sender)
+    local key, guid, at = text:match("^AX|([LPR]:%w+:?%d*)|([%w%-]+)|(%d+)$")
+    if not key or not IsAdminName(sender) then return end
+    ns.Achievements.Revoke(key, guid, tonumber(at))
+end
+
+-- claims that arrived before the guild roster was loaded (right after login) wait for it instead of being dropped
+local pendingClaims = 0
+local function HandleAchievement(text, sender, attempt)
     -- AC|key|date|guid|name|1 (the 1 says the time of day is known); older versions sent no last field
     local key, ts, guid, name, timeKnown = text:match("^AC|([LPR]:%w+:?%d*)|(%d+)|([%w%-]+)|([^|]*)|?(%d?)$")
     if not key or ns.IsMine(guid) then return end
+    if key:find("^P:") then
+        if ns.GetRoster().total == 0 then
+            attempt = attempt or 0
+            if attempt < 12 and pendingClaims < 40 then
+                pendingClaims = pendingClaims + 1
+                ns.After(20, function()
+                    pendingClaims = pendingClaims - 1
+                    HandleAchievement(text, sender, attempt + 1)
+                end)
+            end
+            return
+        end
+        if not ProfessionClaimOK(key, guid, tonumber(ts), sender) then return end
+    end
     -- a raid with steps from the game is the guild's only when all steps are met: it is worked out from the steps (RC), not from a claim
     if key:find("^R:") and #ns.Achievements.TrackedCriteria(key) > 0 then return end
     ns.Achievements.Heard(key, guid)
@@ -2141,7 +2185,8 @@ function S.OnMessage(text, sender, channel)
     elseif kind == "S|" then HandleGameStats(text)
     elseif kind == "GB" then HandleGuildBank(text)
     elseif kind == "J|" then HandleJoined(text)
-    elseif kind == "AC" then HandleAchievement(text)
+    elseif kind == "AC" then HandleAchievement(text, sender)
+    elseif kind == "AX" then HandleAchievementRevoke(text, sender)
     elseif kind == "RC" then HandleCriterion(text)
     elseif kind == "RE" then HandleRaidHeader(text, sender)
     elseif kind == "RD" then HandleRaidChunk(text, sender)

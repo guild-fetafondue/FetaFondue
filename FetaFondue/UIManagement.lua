@@ -14,89 +14,6 @@ local panel = K.managementPanel
 local header = panel:Text("GameFontNormalLarge", 0, -4, 500)
 header:SetText("Management")
 
----------------------------------------------------------------------------
--- Invite to guild (top right, on every page of Management). Opens a small window with the name of the player you target (or
--- empty to type one). A name on the shitlist shows a warning and cannot be invited from here.
----------------------------------------------------------------------------
-local inviteWin = K.NewWindow("FetaFondueGuildInvite", 400, 214)
-inviteWin:SetFrameStrata(K.STRATA_ALERT)
-inviteWin:SetPoint("CENTER", UIParent, "CENTER", 0, 60)
-inviteWin:SetMovable(true)
-inviteWin:RegisterForDrag("LeftButton")
-inviteWin:SetScript("OnDragStart", inviteWin.StartMoving)
-inviteWin:SetScript("OnDragStop", inviteWin.StopMovingOrSizing)
-inviteWin:SetTitle("Invite to guild")
-local inviteLabel = inviteWin:Text("GameFontNormal", 20, -46, 360)
-inviteLabel:SetText("Character name")
-local inviteBox = K.NewEditBox("FetaFondueGuildInviteName", inviteWin)
-inviteBox:SetSize(360, 26)
-inviteBox:SetPoint("TOPLEFT", inviteWin, "TOPLEFT", 20, -68)
-inviteBox:SetMaxLetters(40)
-local inviteWarn = inviteWin:Text("GameFontHighlight", 20, -104, 360)
-inviteWarn:SetWordWrap(true)
-inviteWarn:SetJustifyV("TOP")
-local inviteGo = K.NewButton(inviteWin, "Invite")
-inviteGo:SetSize(110, 26)
-inviteGo:SetPoint("BOTTOMRIGHT", inviteWin, "BOTTOM", -6, 14)
-local inviteCancel = K.NewButton(inviteWin, "Cancel")
-inviteCancel:SetSize(110, 26)
-inviteCancel:SetPoint("BOTTOMLEFT", inviteWin, "BOTTOM", 6, 14)
-
--- the name of the player in the target (a first and a last name the game keeps apart are joined by a space)
-function ns.TargetName()
-    local name
-    pcall(function()
-        if UnitExists("target") and UnitIsPlayer("target") then
-            local n, realm = UnitName("target")
-            if n and realm and realm ~= "" then n = n .. " " .. realm end
-            name = n
-        end
-    end)
-    return name
-end
-
-local function CanInviteNow() return ns.CanInviteToGuild() end
-
--- what the window shows for the typed name
-function ns.UI.RefreshGuildInvite()
-    local name = (inviteBox:GetText() or ""):gsub("^%s+", ""):gsub("%s+$", "")
-    local listed = name ~= "" and ns.Blacklist.Find(name) or nil
-    if listed then
-        inviteWarn:SetText("|cffff5050" .. listed.name .. " is on the Shitlist and cannot be invited from here.|r\n|cffffd100Reason:|r " .. (listed.reason or ""))
-    elseif not CanInviteNow() then
-        inviteWarn:SetText("|cffff5050Your guild rank cannot invite.|r")
-    else
-        inviteWarn:SetText("")
-    end
-    inviteGo:SetEnabled(name ~= "" and not listed and CanInviteNow())
-end
-function ns.UI.OpenGuildInvite()
-    inviteBox:SetText(ns.TargetName() or "")
-    inviteWin:Show()
-    ns.UI.RefreshGuildInvite()
-    inviteBox:SetFocus()
-end
-inviteBox:SetScript("OnTextChanged", function() ns.UI.RefreshGuildInvite() end)
-inviteBox:SetScript("OnEscapePressed", function() inviteWin:Hide() end)
-inviteBox:SetScript("OnEnterPressed", function() if inviteGo:IsEnabled() then inviteGo:Click() end end)
-inviteCancel:SetScript("OnClick", function() inviteWin:Hide() end)
-inviteGo:SetScript("OnClick", function()
-    local name = (inviteBox:GetText() or ""):gsub("^%s+", ""):gsub("%s+$", "")
-    if name == "" or ns.Blacklist.Find(name) or not CanInviteNow() then return end      -- (checked again: never invite a listed name)
-    -- the game forbids addons to send a guild invite themselves (tested 1.0.1: "action forbidden"), but the player may: the chat line
-    -- is filled in and the player presses Enter
-    local line = "/ginvite " .. name
-    local opened = false
-    pcall(function() if ChatFrame_OpenChat then ChatFrame_OpenChat(line) opened = true end end)
-    if not opened then
-        pcall(function()
-            local box = ChatEdit_ChooseBoxForSend and ChatEdit_ChooseBoxForSend() or (DEFAULT_CHAT_FRAME and DEFAULT_CHAT_FRAME.editBox)
-            if box then ChatEdit_ActivateChat(box) box:SetText(line) opened = true end
-        end)
-    end
-    if not opened then ns.Print("Type this in the chat to invite: " .. line) end
-    inviteWin:Hide()
-end)
 local function NewBox(parent, x, y, w, h)
     local box = CreateFrame("Frame", nil, parent, "BackdropTemplate")
     box:SetBackdrop(BOX_BACKDROP)
@@ -811,10 +728,6 @@ local function InactiveRow(row, item)
         if item.ignoredList then
             entries[1] = { text = "Stop ignoring", action = function() ns.UnignoreInactive(r.guid) ns.UI.RefreshInactive() end }
         else
-            if CanGuildRemove and CanGuildRemove() then
-                -- addons may not kick: the chat line is filled in, the officer presses Enter
-                entries[#entries + 1] = { text = "|cffff5050Guild kick|r", action = function() K.OpenChatWith("/gkick " .. r.fullName) end }
-            end
             entries[#entries + 1] = { text = "Ignore", action = function() ns.IgnoreInactive(r.guid) ns.UI.RefreshInactive() end }
         end
         K.OpenMenu(K.ClassColored(r.name, r.class), entries)

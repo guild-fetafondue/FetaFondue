@@ -102,7 +102,7 @@ local meta = (C_AddOns and C_AddOns.GetAddOnMetadata) or GetAddOnMetadata
 local okV, ver = pcall(function() return meta and meta("FetaFondue", "Version") end)
 version:SetText(okV and ver and ("v" .. ver) or "")
 
--- the two buttons above the version (bottom of the left column): the guild invite (only for those who may invite) and the Discord invite
+-- the button above the version (bottom of the left column): the Discord invite
 local function SideButton(label, y)
     local b = K.NewButton(main, label)
     b:SetSize(TAB_W, 24)
@@ -110,9 +110,7 @@ local function SideButton(label, y)
     return b
 end
 local discordButton = SideButton("Advertise Discord", 26)
-local inviteButton = SideButton("Invite to guild", 62)         -- (12 between the two buttons: three times the 4 it was)
-K.discordButton, K.inviteButton = discordButton, inviteButton
-inviteButton:SetScript("OnClick", function() if ns.UI.OpenGuildInvite then ns.UI.OpenGuildInvite() end end)
+K.discordButton = discordButton
 -- "Advertise Discord": the invite is put into the chat box and whoever pressed the button presses Enter to send it (an addon cannot
 -- send a chat message by itself)
 discordButton:SetScript("OnClick", function() K.OpenChatWith("FetaFondue Discord Server: " .. ns.DISCORD_INVITE) end)
@@ -132,7 +130,6 @@ end)
 -- show only the tabs this person may use, one under the other
 local function UpdateTabs()
     local row = 0
-    inviteButton:SetShown(ns.CanInviteToGuild())
     for _, def in ipairs(tabs) do
         local visible = (not def.visible) or def.visible()
         def.shown = visible and true or false

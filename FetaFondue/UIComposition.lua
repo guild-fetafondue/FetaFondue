@@ -9,7 +9,8 @@ local unpack = unpack or table.unpack
 -- Management > Planner: put the people of my group (and placeholder characters) into raid groups and see what the composition brings.
 -- Layout: size buttons and the roles on top, the specialization icons to drag, the people of my group on the left, the groups, and
 -- under them the raid buffs, the party buffs and the debuffs (green = covered, yellow = some groups, red = missing).
--- Left button: drag. Right button on a person: assign a specialization. The small x takes somebody out of a group.
+-- Left button: drag. Right button on a person: assign a specialization. Right button on a generic character: rename or remove it.
+-- The small x takes somebody out of a group. Import / Export: the whole plan as one line of text.
 ---------------------------------------------------------------------------
 local QUESTION = "Interface\\Icons\\INV_Misc_QuestionMark"
 local FLAT = "Interface\\Buttons\\WHITE8X8"
@@ -180,10 +181,171 @@ function ns.UI.BuildComposition(page)
     -- how to fill the groups: to the right of the role count (it moves with the length of that text)
     local dragHint = page:Text("GameFontDisableSmall", 128, -72, 300)
     dragHint:SetText("Drag people from group or add generic specs")
+    dragHint:SetWordWrap(false)
     local resetButton = K.NewButton(page, "Reset")
     resetButton:SetSize(64, 22)
     resetButton:SetPoint("TOPLEFT", page, "TOPLEFT", 730, -66)
     resetButton:SetScript("OnClick", function() C.Reset() Refresh() end)
+
+    ---------------------------------------------------------------------------
+    -- Import / Export: the plan as one line of text
+    ---------------------------------------------------------------------------
+    local importButton = K.NewButton(page, "Import")
+    importButton:SetSize(52, 22)
+    importButton:SetPoint("TOPLEFT", page, "TOPLEFT", 618, -66)
+    local exportButton = K.NewButton(page, "Export")
+    exportButton:SetSize(52, 22)
+    exportButton:SetPoint("TOPLEFT", page, "TOPLEFT", 674, -66)
+
+    local function MakeDialog(name, w, h)
+        local win = K.NewWindow(name, w, h)
+        win:SetFrameStrata(K.STRATA_ALERT)
+        win:SetPoint("CENTER", UIParent, "CENTER", 0, 60)
+        win:SetMovable(true)
+        win:RegisterForDrag("LeftButton")
+        win:SetScript("OnDragStart", win.StartMoving)
+        win:SetScript("OnDragStop", win.StopMovingOrSizing)
+        return win
+    end
+
+    -- the window is as big as its text box (and the box as big as the string): nothing but the box, a line above it and the buttons
+    local STR_W, STR_TOP, STR_BOTTOM = 692, 72, 56
+    local stringWin = MakeDialog("FetaFondueCompositionString", STR_W + 48, 200)
+    local stringHint = stringWin:Text("GameFontNormal", 24, -44, STR_W)
+    local stringBox = K.NewEditBox("FetaFondueCompositionStringBox", stringWin)
+    stringBox:SetMultiLine(true)
+    stringBox:SetTextInsets(8, 8, 8, 8)
+    stringBox:SetPoint("TOPLEFT", stringWin, "TOPLEFT", 24, -STR_TOP)
+    stringBox:SetPoint("BOTTOMRIGHT", stringWin, "BOTTOMRIGHT", -24, STR_BOTTOM)
+    stringBox:SetMaxLetters(8000)
+    local stringLocked = nil          -- the string of an export: the box cannot be changed, only selected and copied
+    stringBox:SetScript("OnTextChanged", function(self)
+        if stringLocked and self:GetText() ~= stringLocked then
+            self:SetText(stringLocked)
+            self:HighlightText()
+        end
+    end)
+    stringBox:SetScript("OnEditFocusGained", function(self) if stringLocked then self:HighlightText() end end)
+    local stringLoad = K.NewButton(stringWin, "Load")
+    stringLoad:SetSize(110, 26)
+    stringLoad:SetPoint("BOTTOMLEFT", stringWin, "BOTTOMLEFT", 24, 16)
+    -- what is wrong with a pasted string: next to the Load button
+    local stringStatus = stringWin:Text("GameFontNormal", 144, -(STR_TOP + 1), STR_W - 260)
+    stringStatus:ClearAllPoints()
+    stringStatus:SetPoint("LEFT", stringLoad, "RIGHT", 12, 0)
+    stringStatus:SetWidth(STR_W - 260)
+    stringStatus:SetJustifyH("LEFT")
+    local stringCancel = K.NewButton(stringWin, "Cancel")
+    stringCancel:SetSize(110, 26)
+    stringCancel:SetPoint("BOTTOMRIGHT", stringWin, "BOTTOMRIGHT", -24, 16)
+    stringCancel:SetScript("OnClick", function() stringWin:Hide() end)
+
+    -- the height of the window: the box holds about 70 characters per line, 18 pixels a line (an export is as long as its string)
+    local function FitStringWindow(boxLines)
+        stringWin:SetHeight(STR_TOP + math.max(3, boxLines) * 18 + 20 + STR_BOTTOM)
+    end
+
+    local function LoadString()
+        local ok, res = C.Import(stringBox:GetText())
+        if not ok then
+            stringStatus:SetText("|cffff5050" .. tostring(res) .. "|r")
+            return
+        end
+        stringWin:Hide()
+        Refresh()
+        local text = ("Planner loaded: %d slots"):format(res.placed)
+        if res.skipped > 0 then text = text .. (", %d left out because they have no specialization"):format(res.skipped) end
+        ns.Print(text .. ".")
+    end
+    stringLoad:SetScript("OnClick", LoadString)
+    stringBox:SetScript("OnEscapePressed", function() stringWin:Hide() end)
+
+    local function OpenStringWindow(mode, text)
+        stringStatus:SetText("")
+        if mode == "import" then
+            stringWin:SetTitle("Load a planner")
+            stringHint:SetText("Paste a planner string and click Load. This replaces the groups you have now. Every slot comes in as a generic character.")
+            stringLocked = nil
+            FitStringWindow(3)          -- the same small size as a short export (a longer string that is pasted still loads)
+            stringBox:SetText("")
+            stringLoad:Show()
+            stringCancel:SetText("Cancel")
+        else
+            stringWin:SetTitle("Copy the planner")
+            stringHint:SetText("Press Ctrl+C to copy this string, then paste it where you want to keep or send it.")
+            stringLocked = text or ""
+            FitStringWindow(math.ceil(#stringLocked / 70))
+            stringBox:SetText(stringLocked)
+            stringLoad:Hide()
+            stringCancel:SetText("Close")
+        end
+        stringWin:Show()
+        stringBox:SetFocus()
+        if mode ~= "import" then stringBox:HighlightText() end
+    end
+    importButton:SetScript("OnClick", function() OpenStringWindow("import") end)
+    exportButton:SetScript("OnClick", function()
+        local text, n, skipped = C.Export()
+        if n == 0 then ns.Print("The planner is empty: there is nothing to copy.") return end
+        if skipped > 0 then ns.Print(("%d people of your group have no specialization yet and are left out of the string."):format(skipped)) end
+        -- the game does not let an addon use the clipboard (CopyToClipboard is blocked: ADDON_ACTION_FORBIDDEN), so the string is shown
+        -- selected and the player presses Ctrl+C
+        OpenStringWindow("export", text)
+    end)
+
+    ---------------------------------------------------------------------------
+    -- rename a generic character (right-click)
+    ---------------------------------------------------------------------------
+    local renameWin = MakeDialog("FetaFondueCompositionRename", 380, 176)
+    local renameLabel = renameWin:Text("GameFontNormal", 24, -46, 330)
+    renameLabel:SetText("Name (up to 25 characters, empty = standard name)")
+    local renameBox = K.NewEditBox("FetaFondueCompositionRenameBox", renameWin)
+    renameBox:SetSize(330, 24)
+    renameBox:SetPoint("TOPLEFT", renameWin, "TOPLEFT", 24, -70)
+    renameBox:SetMaxLetters(C.LABEL_MAX)
+    local renameError = renameWin:Text("GameFontNormal", 24, -102, 330)
+    local renameSave = K.NewButton(renameWin, "Save")
+    renameSave:SetSize(110, 26)
+    renameSave:SetPoint("BOTTOMLEFT", renameWin, "BOTTOMLEFT", 24, 18)
+    local renameCancel = K.NewButton(renameWin, "Cancel")
+    renameCancel:SetSize(110, 26)
+    renameCancel:SetPoint("BOTTOMRIGHT", renameWin, "BOTTOMRIGHT", -24, 18)
+    renameCancel:SetScript("OnClick", function() renameWin:Hide() end)
+    local renaming = nil
+
+    local function SaveName()
+        local ok, err = C.SetLabel(renaming, renameBox:GetText())
+        if ok then
+            renameWin:Hide()
+            Refresh()
+        else
+            renameError:SetText("|cffff5050" .. tostring(err) .. "|r")
+        end
+    end
+    renameSave:SetScript("OnClick", SaveName)
+    renameBox:SetScript("OnEnterPressed", SaveName)
+    renameBox:SetScript("OnEscapePressed", function() renameWin:Hide() end)
+
+    local function OpenRename(i)
+        local e = C.Entry(i)
+        if not (e and not e.real) then return end
+        renaming = i
+        renameError:SetText("")
+        renameWin:SetTitle("Rename " .. (C.Spec(e.spec) or {}).gen)
+        renameBox:SetText(e.name)
+        renameWin:Show()
+        renameBox:SetFocus()
+        renameBox:HighlightText()
+    end
+
+    local function GenericMenu(i, e)
+        local entries = { { text = "Rename", action = function() OpenRename(i) end } }
+        if e.custom then
+            entries[#entries + 1] = { text = "Reset name", action = function() C.SetLabel(i, "") Refresh() end }
+        end
+        entries[#entries + 1] = { text = "Remove", action = function() C.Remove(i) Refresh() end }
+        K.OpenMenu(K.ClassColored(e.name, e.class), entries)
+    end
 
     ---------------------------------------------------------------------------
     -- the specialization icons (drag them into a group: a placeholder character)
@@ -296,6 +458,7 @@ function ns.UI.BuildComposition(page)
         else
             GameTooltip:AddLine("Spec not known: right-click to choose one", 0.8, 0.8, 0.8)
         end
+        if not e.real then GameTooltip:AddLine(Gray("Right-click: rename or remove")) end
         GameTooltip:Show()
     end
 
@@ -334,6 +497,12 @@ function ns.UI.BuildComposition(page)
             s:SetSize(GROUP_W - 8, SLOT_H - 1)
             s:SetPoint("TOPLEFT", gf, "TOPLEFT", 4, -(HEAD_H + (k - 1) * SLOT_H))
             s.index = i
+            -- a real character has a thin violet glow around the slot and a violet tint, so he is easy to tell from a generic one
+            s.glow = s:CreateTexture(nil, "BACKGROUND", nil, -2)
+            s.glow:SetPoint("TOPLEFT", s, "TOPLEFT", -1, 1)
+            s.glow:SetPoint("BOTTOMRIGHT", s, "BOTTOMRIGHT", 1, -1)
+            s.glow:SetColorTexture(0.6, 0.42, 0.95, 0.6)
+            s.glow:Hide()
             s.bg = s:CreateTexture(nil, "BACKGROUND")
             s.bg:SetAllPoints()
             s.bg:SetColorTexture(0.08, 0.08, 0.09, 1)
@@ -371,7 +540,7 @@ function ns.UI.BuildComposition(page)
                 if button ~= "RightButton" then return end
                 local e = C.Entry(i)
                 if not e then return end
-                if e.real then PersonMenu(C.byKey[e.key], i) else C.Remove(i) Refresh() end
+                if e.real then PersonMenu(C.byKey[e.key], i) else GenericMenu(i, e) end
             end)
             s:SetScript("OnEnter", SlotTooltip)
             s:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -480,12 +649,19 @@ function ns.UI.BuildComposition(page)
                 s.icon:SetTexture(spec and spec.icon or QUESTION)
                 s.icon:Show()
                 s.text:SetText(K.ClassColored(e.name, e.class))
-                s.bg:SetColorTexture(0.11, 0.11, 0.13, 1)
+                if e.real then
+                    s.bg:SetColorTexture(0.14, 0.11, 0.2, 1)
+                    s.glow:Show()
+                else
+                    s.bg:SetColorTexture(0.11, 0.11, 0.13, 1)
+                    s.glow:Hide()
+                end
                 s.x:Show()
             else
                 s.icon:Hide()
                 s.text:SetText("")
                 s.bg:SetColorTexture(0.06, 0.06, 0.07, 1)
+                s.glow:Hide()
                 s.x:Hide()
             end
             s.hl:Hide()
@@ -547,14 +723,18 @@ function ns.UI.BuildComposition(page)
         if r.unknown > 0 then text = text .. "    " .. Gray(("no spec %d"):format(r.unknown)) end
         rolesText:SetText(text)
         dragHint:ClearAllPoints()
-        dragHint:SetPoint("LEFT", rolesText, "LEFT", (rolesText:GetStringWidth() or 0) + 28, 0)
+        local hintX = (rolesText:GetStringWidth() or 0) + 28
+        dragHint:SetPoint("LEFT", rolesText, "LEFT", hintX, 0)
+        -- the hint ends before the Import button (the text is cut when there is not enough room)
+        dragHint:SetWidth(math.max(40, 612 - 128 - hintX))
     end
 
     page:SetScript("OnShow", function() Refresh() end)
     ns.UI.RefreshComposition = Refresh
     ns.UI.CompUI = {
         slots = slots, groups = groupFrames, palette = paletteIcons, listFrame = listFrame, list = list, buffs = buffButtons,
-        size = sizeButtons, reset = resetButton, driver = driver, ghost = ghost, partyIcons = partyIcons, roles = rolesText,
+        size = sizeButtons, reset = resetButton, importButton = importButton, exportButton = exportButton,
+        stringWin = stringWin, stringBox = stringBox, stringStatus = stringStatus, stringLoad = stringLoad, renameWin = renameWin, renameBox = renameBox, renameSave = renameSave, renameError = renameError, driver = driver, ghost = ghost, partyIcons = partyIcons, roles = rolesText,
         BeginDrag = BeginDrag, Release = Release, panels = panelFrames, PersonMenu = PersonMenu,
     }
 end
