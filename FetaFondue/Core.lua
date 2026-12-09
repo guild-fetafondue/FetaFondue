@@ -760,6 +760,8 @@ function ns.PLAYER_ENTERING_WORLD()
             ns.After(50, function() if ns.Sync and ns.Sync.AdvertiseOwnAchievements then ns.Sync.AdvertiseOwnAchievements(true) else ns.Achievements.AdvertiseOwn() end end)
             ns.After(60, function() ns.Achievements.AdvertiseSteps() end)      -- (once the sender is ready: what the first read could not send)
         end
+        -- the taxes: officers are reminded when nobody has read the guild bank log for a while
+        if ns.Taxes then ns.Taxes.StartWatch() end
         -- the raid calendar: forget old events, ask the officers what is new; officers share theirs
         ns.After(30, function()
             if ns.Raids then ns.Raids.StartReminders() end
@@ -827,13 +829,15 @@ function ns.PurgeDeparted()
         for alt, l in pairs(links) do if l.main == guid then set[alt] = true end end
     end
 
-    gd.archived = gd.archived or { d = 0, b = 0, c = 0, g = 0 }
+    gd.archived = gd.archived or { d = 0, b = 0, c = 0, g = 0, rc = 0 }
+    gd.archived.rc = gd.archived.rc or 0
     local removed = 0
     for guid in pairs(set) do
         if not ns.IsMine(guid) and members[guid] then
             local st = members[guid].stats
             if st then
                 gd.archived.d, gd.archived.b = gd.archived.d + (st.d or 0), gd.archived.b + (st.b or 0)
+                gd.archived.rc = gd.archived.rc + (st.rc or 0)
                 gd.archived.c, gd.archived.g = gd.archived.c + (st.cx or st.c or 0), gd.archived.g + (st.g or 0)
             end
             members[guid] = nil
@@ -1129,6 +1133,8 @@ SlashCmdList["FETAFONDUE"] = function(input)
         ns.RefreshUI()
     elseif cmd == "bank" then
         ns.Stats.BankProbe()
+    elseif cmd == "taxes" then
+        ns.Taxes.Probe((input or ""):match("^%s*%S+%s*(.-)%s*$"))
     elseif cmd == "stats" then
         ns.Stats.Probe()
     elseif cmd == "addzone" then
@@ -1150,6 +1156,6 @@ SlashCmdList["FETAFONDUE"] = function(input)
             ns.Print("Usage: /ff addboss <final boss name>")
         end
     else
-        ns.Print("Commands: /ff (open/close), /ff sweatshop, /ff welcome, /ff scan, /ff sync, /ff stats, /ff login, /ff whoami, /ff shitlist, /ff blocked, /ff achievements, /ff resetach (admin), /ff toast [on|off], /ff raids, /ff addraidboss <onyxia|hyjal|barrow> <boss name or id>, /ff addraidid <onyxia|hyjal|barrow> <instance id>, /ff raidcrit <raid> <ignore|use> <step number>, /ff invitelog, /ff taint [off], /ff debug, /ff cds, /ff statprobe, /ff probe, /ff talentprobe [view [specID]], /ff demo, /ff addzone <dungeon|raid|capital> <zone>, /ff addboss <name>")
+        ns.Print("Commands: /ff (open/close), /ff sweatshop, /ff welcome, /ff scan, /ff sync, /ff stats, /ff login, /ff whoami, /ff shitlist, /ff blocked, /ff achievements, /ff resetach (admin), /ff toast [on|off], /ff raids, /ff addraidboss <onyxia|hyjal|barrow> <boss name or id>, /ff addraidid <onyxia|hyjal|barrow> <instance id>, /ff raidcrit <raid> <ignore|use> <step number>, /ff invitelog, /ff taint [off], /ff debug, /ff cds, /ff taxes [read|rank <n>|nag], /ff statprobe, /ff probe, /ff talentprobe [view [specID]], /ff demo, /ff addzone <dungeon|raid|capital> <zone>, /ff addboss <name>")
     end
 end

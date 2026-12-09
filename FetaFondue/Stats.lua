@@ -609,8 +609,8 @@ end
 ---------------------------------------------------------------------------
 -- dungeons, bosses, crafts, gold (in copper), number of characters reporting
 function ns.GetForeverStats()
-    if ns.DB and ns.DB.demo then return 47, 47, 283, 123456700, 24, 17 end
-    local d, b, c, g, n = 0, 0, 0, 0, 0
+    if ns.DB and ns.DB.demo then return 47, 47, 283, 123456700, 24, 17, 12 end
+    local d, b, c, g, n, rc = 0, 0, 0, 0, 0, 0
     local clients, users = {}, 0
     local members = ns.GetMembers()
     if members then
@@ -619,6 +619,7 @@ function ns.GetForeverStats()
             if st then
                 -- crafts without smelting where the character reports them (0.30 and newer), else the old total
                 d, b, c, g, n = d + st.d, b + st.b, c + (st.cx or st.c), g + st.g, n + 1
+                rc = rc + (st.rc or 0)
                 -- characters of the same installation count as one user (unknown: every character is a user)
                 local client = m.client or (ns.IsMine(guid) and ns.DB.clientID) or ("c:" .. tostring(guid))
                 if not clients[client] then
@@ -631,8 +632,8 @@ function ns.GetForeverStats()
     -- what people who have left the guild contributed stays in the totals
     local gname = ns.guildName
     local archived = gname and ns.DB.guilds[gname] and ns.DB.guilds[gname].archived
-    if archived then d, b, c, g = d + archived.d, b + archived.b, c + archived.c, g + archived.g end
-    return d, b, c, g, n, users
+    if archived then d, b, c, g, rc = d + archived.d, b + archived.b, c + archived.c, g + archived.g, rc + (archived.rc or 0) end
+    return d, b, c, g, n, users, rc
 end
 
 local function Credit(field, amount)
@@ -654,6 +655,7 @@ function T.Init()
     own.stats = own.stats or { d = 0, b = 0, c = 0, g = 0, rev = 0 }
     -- crafts without smelting (the Crafts tile of the dashboard and the "sweatiest crafter"). Crafts counted before this existed cannot be split into
     -- smelting and the rest: a character without Mining has no smelting, so its total is exact; with Mining it starts at 0.
+    own.stats.rc = own.stats.rc or 0                  -- raids cleared (see OnRaidBossDown)
     if own.stats.cx == nil then
         local hasMining = false
         for key in pairs(own.profs or {}) do if tostring(key) == "186" then hasMining = true end end
@@ -731,6 +733,8 @@ end
 -- Raids: the guild clears one when its last boss dies with enough guildies in the group (RAID_MIN, see Achievements.lua).
 -- What the game says in a raid is remembered (for /ff raids) so that the details can be filled in.
 local raidSeen = {}
+local bossCredited = {}      -- [instance id:boss] = when this raid boss kill was counted
+local raidCredited = {}      -- [raid key] = when its clear was counted (a boss kill event can come twice)
 local function Lc(text) return ns.Lower and ns.Lower(text) or tostring(text or ""):lower() end
 
 local function RaidFor(instanceName, instanceID)
@@ -763,12 +767,33 @@ local function OnRaidBossDown(name, encounterID)
     table.insert(raidSeen, { instance = iname, id = iid, boss = name, encounterID = encounterID, at = ns.Time() })
     while #raidSeen > 30 do table.remove(raidSeen, 1) end
     local raid = RaidFor(iname, iid)
-    if not raid or not name then return true end
+    if not name then return true end
     local A = ns.Achievements
-    if not A then return true end
+    local raidMin = (A and A.RAID_MIN) or 5
+    local guildies, iRecord = GroupInfo()
+    if guildies < raidMin then return true end
+    -- the bosses killed counter (dungeon bosses and raid bosses together): a raid boss counts with RAID_MIN or more guildies in the group, recorded
+    -- by one of them; the same boss reported twice (the game sends more than one event) or again within 6 hours is one kill. A raid the addon does not know
+    -- yet counts its bosses too.
+    if iRecord then
+        local bossKey = tostring(iid) .. ":" .. tostring((encounterID and encounterID ~= 0) and encounterID or Lc(name))
+        local last = bossCredited[bossKey]
+        if not last or ns.Time() - last > 6 * 3600 then
+            bossCredited[bossKey] = ns.Time()
+            Credit("b")
+        end
+    end
+    if not raid or not A then return true end
     if not A.criteriaRead then A.ScanRaidCriteria() end                   -- (the game's steps, if they were not asked yet)
-    local guildies = GroupInfo()
-    if guildies < A.RAID_MIN then return true end
+    -- the raids-cleared counter of the dashboard: every clear counts, not only the first. One clear = its last boss dies with RAID_MIN or more
+    -- guildies in the group; the guildie with the lowest GUID records it (like dungeons) and the same instance is not counted twice within 6 hours.
+    if iRecord and IsRaidFinal(raid, Lc(name), encounterID) then
+        local last = raidCredited[raid.key]
+        if not last or ns.Time() - last > 6 * 3600 then
+            raidCredited[raid.key] = ns.Time()
+            Credit("rc")
+        end
+    end
     -- Both ways together: when the game lists the steps of the raid achievement, a step is done by the death of its boss
     -- (only with enough guildies in the group) and the guild has it when all steps are done. Without steps from the game
     -- the death of the last boss is enough. Every addon in the group that knows the raid records it (a client on another language
@@ -1175,7 +1200,7 @@ function T.Probe()
     local own = ns.GetOwn()
     if own and own.stats then
         local st = own.stats
-        ns.Print(("Your counters: %d dungeons, %d bosses, %d crafts (smelting not counted), %d copper looted or sold"):format(st.d, st.b, st.cx or st.c, st.g))
+        ns.Print(("Your counters: %d dungeons, %d raids, %d bosses, %d crafts (smelting not counted), %d copper looted or sold"):format(st.d, st.rc or 0, st.b, st.cx or st.c, st.g))
     end
     local d, b, c, g, n = ns.GetForeverStats()
     ns.Print(("Guild totals: %d dungeons, %d bosses, %d crafts, %d copper looted or sold (%d characters reporting)"):format(d, b, c, g, n))
@@ -1264,6 +1289,30 @@ end
 T.GAME_STATS = { fish = 1518 }
 local GAME_STAT_DEMO = { fish = { amount = 4821, name = "Brasco", class = "HUNTER" } }
 
+-- The PvP numbers of the game's Statistics (by id, the same on every client language), kept in the counters of the character under these short
+-- names and shared in PV messages. Per battleground: b = battles, w = victories, h = honorable kills, k = killing blows, d = deaths there.
+T.PVP_BGS = {
+    { key = "ws", name = "Warsong Gulch", objectives = { { "Flags captured", { "wsfc" } }, { "Flags returned", { "wsfr" } } } },
+    { key = "ab", name = "Arathi Basin", objectives = { { "Bases assaulted", { "abas" } }, { "Bases defended", { "abdf" } } } },
+    { key = "av", name = "Alterac Valley", objectives = { { "Towers captured", { "avtc" } }, { "Towers defended", { "avtd" } } } },
+    { key = "di", name = "Darkspear Islands", objectives = { { "Bases assaulted", { "dias" } }, { "Bases defended", { "didf" } }, { "Flags captured", { "difc" } } } },
+}
+T.PVP_STATS = {
+    duw = 319, dul = 320,                                    -- duels won, lost
+    bgp = 839, bgw = 840,                                    -- battlegrounds played, won
+    hk = 588, bhk = 382, kb = 1487, bkb = 1491,              -- honorable kills (all, in battlegrounds), killing blows (all, in battlegrounds)
+    pvd = 1501,                                              -- deaths from other players
+    wsb = 52, wsw = 105, wsh = 1115, wsk = 1497, wsd = 56,
+    abb = 55, abw = 51, abh = 1114, abk = 1496, abd = 59,
+    avb = 53, avw = 49, avh = 1113, avk = 1495, avd = 57,
+    dib = 64179, diw = 64176, dih = 64180, dik = 64181, did = 64182,
+    avtc = 394, avtd = 393,                                  -- Alterac Valley towers captured, defended
+    wsfc = 395, wsfr = 586,                                  -- Warsong Gulch flags captured, returned
+    abas = 64348, abdf = 64349,                              -- Arathi Basin bases assaulted, defended
+    dias = 64350, didf = 64351, difc = 64352,                -- Darkspear Islands bases assaulted, defended, flags captured
+}
+for field, id in pairs(T.PVP_STATS) do T.GAME_STATS[field] = id end
+
 -- the game gives a number as text: "493", "1,234", "2729 (Humanoid)" or "--" when there is nothing yet: the first number, or nil
 function T.ParseStat(text)
     if type(text) ~= "string" then return nil end
@@ -1307,6 +1356,57 @@ end
 function ns.GetGameRecord(field)
     if ns.DB and ns.DB.demo then return GAME_STAT_DEMO[field] end
     return BestMember(function(m) return m.stats and m.stats[field] end)
+end
+
+-- The PvP boards. field is one counter name or a list of them (their sum counts). Returns the characters who have something, the most first (at most
+-- `limit`), and the total of everybody.
+local PVP_DEMO = {
+    { name = "Brasco", class = "HUNTER", f = 0.30 }, { name = "Garrosh", class = "WARRIOR", f = 0.24 }, { name = "Emiron", class = "PALADIN", f = 0.18 },
+    { name = "Undeadangel", class = "MAGE", f = 0.12 }, { name = "Valstra", class = "ROGUE", f = 0.08 },
+}
+local function Sum(st, field)
+    if type(field) == "table" then
+        local n = 0
+        for _, f in ipairs(field) do n = n + (tonumber(st[f]) or 0) end
+        return n
+    end
+    return tonumber(st[field]) or 0
+end
+function ns.GetPvPBoard(field, limit)
+    local list, total = {}, 0
+    if ns.DB and ns.DB.demo then
+        local seed = (type(field) == "table" and #table.concat(field)) or #tostring(field)
+        local base = 40 + seed * 37
+        for i, d in ipairs(PVP_DEMO) do
+            local n = math.floor(base * d.f * 10)
+            list[i] = { amount = n, name = d.name, class = d.class }
+            total = total + n
+        end
+        return list, total
+    end
+    local roster = ns.GetRoster()
+    for guid, m in pairs(ns.GetMembers() or {}) do
+        local n = m.stats and Sum(m.stats, field) or 0
+        if n > 0 then
+            local entry = ns.FindRosterEntry(roster, guid, m.name)
+            if roster.total == 0 or entry then
+                list[#list + 1] = { amount = n, name = ns.DisplayName(entry and entry.name or m.name), class = entry and entry.class }
+                total = total + n
+            end
+        end
+    end
+    table.sort(list, function(a, b)
+        if a.amount ~= b.amount then return a.amount > b.amount end
+        return a.name < b.name
+    end)
+    while limit and #list > limit do table.remove(list) end
+    return list, total
+end
+
+-- who has the most of it (a record for a tile)
+function ns.GetPvPRecord(field)
+    local list = ns.GetPvPBoard(field, 1)
+    return list[1]
 end
 
 ---------------------------------------------------------------------------

@@ -25,7 +25,22 @@ end
 -- FetaFondue Forever: five stat tiles ------------------------------------
 local foreverHeader = home:Text("GameFontNormalLarge", 0, -4, 400)
 
-local TILE_W, TILE_GAP = 152, 10      -- (five tiles and four gaps are the 800 of the page)
+local TILE_GAP = 10
+local TILE_W = (800 - 5 * TILE_GAP) / 6   -- (six tiles and five gaps are the 800 of the page)
+
+-- a text that does not fit its width gets a smaller font, step by step, until it does (or the smallest size is reached)
+local function FitText(fs, maxWidth, minSize)
+    local ok, path, size, flags = pcall(fs.GetFont, fs)
+    if not (ok and path and size) then return end
+    if not fs.fitBase then fs.fitBase = size end
+    size = fs.fitBase
+    fs:SetFont(path, size, flags)
+    while size > (minSize or 8) and (fs:GetStringWidth() or 0) > maxWidth do
+        size = size - 1
+        fs:SetFont(path, size, flags)
+    end
+end
+K.FitText = FitText
 local function NewTile(index, label)
     local tile = CreateFrame("Frame", nil, home, "BackdropTemplate")
     tile:SetBackdrop(BOX_BACKDROP)
@@ -40,13 +55,19 @@ local function NewTile(index, label)
     tile.label = tile:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
     tile.label:SetPoint("BOTTOM", tile, "BOTTOM", 0, 10)
     tile.label:SetText(label)
+    FitText(tile.label, TILE_W - 12, 7)
+    function tile:SetNumber(text)
+        self.number:SetText(text)
+        FitText(self.number, TILE_W - 16, 11)
+    end
     return tile
 end
-local tileDungeons = NewTile(1, "Dungeons cleared")
-local tileBosses = NewTile(2, "Dungeon bosses killed")
-local tileCrafts = NewTile(3, "Crafts")
-local tileGold = NewTile(4, "Total plundered")
-local tileBank = NewTile(5, "Guild bank")
+local tileRaids = NewTile(1, "Raids cleared")
+local tileDungeons = NewTile(2, "Dungeons cleared")
+local tileBosses = NewTile(3, "Bosses killed")
+local tileCrafts = NewTile(4, "Crafts")
+local tileGold = NewTile(5, "Total plundered")
+local tileBank = NewTile(6, "Guild bank")
 
 -- the game only tells the gold in the guild bank while somebody has it open: the number is what a guildie last saw
 tileBank:EnableMouse(true)
@@ -343,13 +364,14 @@ local function RefreshHome()
 
     -- Forever
     foreverHeader:SetText(guild .. " Forever")
-    local d, b, c, g, n, users = ns.GetForeverStats()
-    tileDungeons.number:SetText(K.Short(d))
-    tileBosses.number:SetText(K.Short(b))
-    tileCrafts.number:SetText(K.Short(c))
-    tileGold.number:SetText(K.Short(g / 10000) .. COIN)
+    local d, b, c, g, n, users, rc = ns.GetForeverStats()
+    tileRaids:SetNumber(K.Short(rc or 0))
+    tileDungeons:SetNumber(K.Short(d))
+    tileBosses:SetNumber(K.Short(b))
+    tileCrafts:SetNumber(K.Short(c))
+    tileGold:SetNumber(K.Short(g / 10000) .. COIN)
     local bank = ns.GetGuildBank()
-    tileBank.number:SetText(bank and (K.Short(bank / 10000) .. COIN) or "-")
+    tileBank:SetNumber(bank and (K.Short(bank / 10000) .. COIN) or "-")
     if bank then tileBank.number:SetTextColor(1, 0.82, 0) else tileBank.number:SetTextColor(0.5, 0.5, 0.5) end
 
 

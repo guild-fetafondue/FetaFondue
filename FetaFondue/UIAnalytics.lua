@@ -4,10 +4,11 @@ local K = ns.K
 local Gray, BOX_BACKDROP, QUESTION = K.Gray, K.BOX_BACKDROP, K.QUESTION
 
 ---------------------------------------------------------------------------
--- Analytics: guild-wide charts on two tabs.
+-- Analytics: guild-wide charts on three tabs.
 --   Makeup:      level, class, race, specialization, role, main/alt
 --   Professions: professions, profession specializations, recipes known together; the sweatiest crafter, the most
 --                knowledgeable crafter and the luckiest angler
+--   PvP:         wins, honorable kills per battleground, duels and objectives (the game's own statistics of the characters)
 -- Hovering a bar shows the characters in it.
 ---------------------------------------------------------------------------
 local root = K.analyticsPanel
@@ -15,6 +16,7 @@ local root = K.analyticsPanel
 local strip = K.NewTabStrip(root, 0)
 local tabMakeup = strip:AddTab(0, "Makeup", 112)
 local tabProfessions = strip:AddTab(116, "Professions", 112)
+local tabPvP = strip:AddTab(232, "PvP", 112)
 
 local hint = root:Text("GameFontDisableSmall", 450, -10, 350, "RIGHT")
 hint:SetText("Hover a bar for the characters")
@@ -26,7 +28,7 @@ local function NewPage()
     page:Hide()
     return page
 end
-local makeupPage, profPage = NewPage(), NewPage()
+local makeupPage, profPage, pvpPage = NewPage(), NewPage(), NewPage()
 
 local function NewBox(parent, x, y, w, h)
     local box = CreateFrame("Frame", nil, parent, "BackdropTemplate")
@@ -396,8 +398,8 @@ end
 -- the records below the charts: three boxes with a big number and the name
 local TILE_Y = -372
 local tiles = {}
-local function NewTile(x, label, color)
-    local box = NewBox(profPage, x, TILE_Y, BW, 214)
+local function NewTile(x, label, color, page, y, h)
+    local box = NewBox(page or profPage, x, y or TILE_Y, BW, h or 214)
     local t = { box = box, color = color }
     t.label = box:CreateFontString(nil, "ARTWORK", "GameFontNormal")
     t.label:SetPoint("TOPLEFT", box, "TOPLEFT", 14, -12)
@@ -437,6 +439,156 @@ local function RefreshRecords()
 end
 
 ---------------------------------------------------------------------------
+-- PvP tab: the game's own statistics of the characters (the numbers each addon reads and shares)
+--   six boxes: a box for each battleground (victories, honorable kills, deaths there, and its objectives), one for duels, and a square of four records
+-- Hovering a number lists the characters with the most.
+---------------------------------------------------------------------------
+local PVP_COLORS = {
+    { 0.35, 0.6, 0.95 }, { 0.95, 0.6, 0.25 }, { 0.6, 0.8, 0.4 }, { 0.8, 0.4, 0.7 }, { 0.9, 0.35, 0.35 }, { 0.95, 0.75, 0.25 },
+}
+
+-- the top characters of a counter (or of several together) as the hover list: names, classes and the number next to each
+local function BoardNames(field)
+    local list, total = ns.GetPvPBoard(field, 10)
+    local names, classes, levels = {}, {}, {}
+    for i, e in ipairs(list) do names[i], classes[i], levels[i] = e.name, e.class, K.Commas(e.amount) end
+    return names, classes, levels, total
+end
+
+-- a box with a title and rows "label ..... number"; a row is { label, fields } (the number is the sum of these counters of everybody) or
+-- { label, rate = { wins, losses } } (a percentage). core rows come first, a small gap, then the objectives.
+local PVP_ROW_H = 26
+local function NewStatBox(x, y, title, color, rows)
+    local box = NewBox(pvpPage, x, y, BW, BH)
+    local t = BoxTitle(box, title)
+    t:SetTextColor(color[1], color[2], color[3])
+    local sb = { box = box, title = title, color = color, rows = {}, note = BoxNote(box) }
+    local top = -46
+    for i, def in ipairs(rows) do
+        if def.gap then top = top - 12 end
+        local row = CreateFrame("Button", nil, box)
+        row:SetSize(BW - 28, PVP_ROW_H - 2)
+        row:SetPoint("TOPLEFT", box, "TOPLEFT", 14, top)
+        row.label = row:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+        row.label:SetPoint("LEFT", row, "LEFT", 0, 0)
+        row.label:SetWidth(150)
+        row.label:SetJustifyH("LEFT")
+        row.label:SetText(def.label)
+        row.value = row:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
+        row.value:SetPoint("RIGHT", row, "RIGHT", 0, 0)
+        row.value:SetJustifyH("RIGHT")
+        row.hl = row:CreateTexture(nil, "BACKGROUND")
+        row.hl:SetAllPoints()
+        row.hl:SetColorTexture(1, 1, 1, 0.06)
+        row.hl:Hide()
+        row.def, row.rowTitle = def, title .. ": " .. def.label
+        row:SetScript("OnEnter", function(self)
+            self.hl:Show()
+            if self.tip then ShowNames(self, self.rowTitle, 0, self.tip.names, self.tip.classes, self.tip.levels, true, self.tip.extra, true) end
+        end)
+        row:SetScript("OnLeave", function(self) self.hl:Hide() GameTooltip:Hide() end)
+        sb.rows[i] = row
+        top = top - PVP_ROW_H
+    end
+    return sb
+end
+
+local function FillStatBox(sb)
+    local any = false
+    for _, row in ipairs(sb.rows) do
+        local def = row.def
+        if def.rate then
+            local won = select(4, BoardNames(def.rate[1]))
+            local lost = select(4, BoardNames(def.rate[2]))
+            local fought = won + lost
+            row.value:SetText(fought > 0 and (math.floor(won * 100 / fought + 0.5) .. "%") or Gray("-"))
+            row.tip = { names = {}, extra = fought > 0 and ("%s of %s won"):format(K.Commas(won), K.Commas(fought)) or "Nothing yet" }
+        else
+            local names, classes, levels, total = BoardNames(def.fields)
+            row.value:SetText(total > 0 and K.Commas(total) or Gray("-"))
+            row.value:SetTextColor(total > 0 and 1 or 0.5, total > 0 and 0.82 or 0.5, total > 0 and 0 or 0.5)
+            local extra
+            if def.battles then
+                local battles = select(2, ns.GetPvPBoard(def.battles, 0))
+                extra = battles > 0 and ("%s of %s battles won (%d%%)"):format(K.Commas(total), K.Commas(battles), math.floor(total * 100 / battles + 0.5)) or "No battles yet"
+                sb.battles = battles
+            end
+            row.tip = { names = names, classes = classes, levels = levels, extra = extra or def.extra }
+            if total > 0 then any = true end
+        end
+    end
+    sb.note:SetText(any and (sb.battles and sb.battles > 0 and (K.Commas(sb.battles) .. " battles") or "") or "No PvP data yet")
+end
+
+local pvpBoxes = {}
+local function ObjectiveRows(bg)
+    local rows = {
+        { label = "Victories", fields = { bg.key .. "w" }, battles = bg.key .. "b" },
+        { label = "Kills", fields = { bg.key .. "h" }, extra = "honorable kills" },
+        { label = "Deaths", fields = { bg.key .. "d" } },
+    }
+    for i, o in ipairs(bg.objectives or {}) do
+        rows[#rows + 1] = { label = o[1], fields = o[2], gap = i == 1 }
+    end
+    return rows
+end
+for i, bg in ipairs(ns.Stats.PVP_BGS) do
+    local col, row = ((i - 1) % 3) + 1, math.floor((i - 1) / 3) + 1
+    pvpBoxes[#pvpBoxes + 1] = NewStatBox(COLX[col], ROWY[row], bg.name, PVP_COLORS[i], ObjectiveRows(bg))
+end
+local duelSlot = #ns.Stats.PVP_BGS + 1
+local duelBox = NewStatBox(COLX[((duelSlot - 1) % 3) + 1], ROWY[math.floor((duelSlot - 1) / 3) + 1], "Duels", PVP_COLORS[duelSlot], {
+    { label = "Victories", fields = { "duw" }, extra = "duels won" },
+    { label = "Defeats", fields = { "dul" }, extra = "duels lost" },
+    { label = "Win rate", rate = { "duw", "dul" } },
+    { label = "Duels fought", fields = { "duw", "dul" }, gap = true },
+})
+pvpBoxes[#pvpBoxes + 1] = duelBox
+
+-- the sixth box is a square of four small records: the top killer, the battleground champion, the duel champion and the walking corpse
+local recordBox = NewBox(pvpPage, COLX[3], ROWY[2], BW, BH)
+local MINI_W, MINI_H = (BW - 24) / 2, (BH - 24) / 2
+local function NewMiniTile(col, row, label, color)
+    local box = NewBox(recordBox, 8 + (col - 1) * (MINI_W + 8), -8 - (row - 1) * (MINI_H + 8), MINI_W, MINI_H)
+    local t = { box = box, color = color }
+    t.label = box:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
+    t.label:SetPoint("TOPLEFT", box, "TOPLEFT", 8, -8)
+    t.label:SetText(label)
+    t.value = box:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
+    t.value:SetPoint("TOPLEFT", box, "TOPLEFT", 8, -30)
+    pcall(t.value.SetFont, t.value, "Fonts\\FRIZQT__.TTF", 24, "OUTLINE")
+    t.value:SetTextColor(color[1], color[2], color[3])
+    t.name = box:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+    t.name:SetPoint("TOPLEFT", box, "TOPLEFT", 8, -66)
+    t.name:SetWidth(MINI_W - 16)
+    t.name:SetJustifyH("LEFT")
+    t.name:SetWordWrap(false)
+    t.what = box:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
+    t.what:SetPoint("TOPLEFT", box, "TOPLEFT", 8, -88)
+    t.what:SetWidth(MINI_W - 16)
+    t.what:SetJustifyH("LEFT")
+    return t
+end
+local killerTile = NewMiniTile(1, 1, "Top killer", { 0.9, 0.35, 0.35 })
+local bgChampTile = NewMiniTile(2, 1, "BG champion", { 0.35, 0.6, 0.95 })
+local duelTile = NewMiniTile(1, 2, "Duel champion", { 0.95, 0.75, 0.25 })
+local corpseTile = NewMiniTile(2, 2, "Walking Corpse", { 0.6, 0.6, 0.65 })
+local function FillMini(tile, r, what)
+    FillTile(tile, r, what)
+    if K.FitText then K.FitText(tile.value, MINI_W - 16, 12) end
+end
+local function RefreshPvPRecords()
+    FillMini(killerTile, ns.GetPvPRecord("hk"), "honorable kills")
+    FillMini(bgChampTile, ns.GetPvPRecord("bgw"), "battlegrounds won")
+    FillMini(duelTile, ns.GetPvPRecord("duw"), "duels won")
+    FillMini(corpseTile, ns.GetPvPRecord({ "wsd", "abd", "avd", "did" }), "deaths in battlegrounds")
+end
+local function RefreshPvP()
+    for _, sb in ipairs(pvpBoxes) do FillStatBox(sb) end
+    RefreshPvPRecords()
+end
+
+---------------------------------------------------------------------------
 -- switching tabs and refreshing
 ---------------------------------------------------------------------------
 local current = "makeup"
@@ -449,6 +601,8 @@ local function RefreshPage()
         RefreshSpecs()
         RefreshRoles()
         RefreshMains()
+    elseif current == "pvp" then
+        RefreshPvP()
     else
         RefreshProfessions()
         RefreshSpecializations()
@@ -461,7 +615,8 @@ function ns.UI.AnalyticsSelectTab(id)
     current = id
     makeupPage:SetShown(id == "makeup")
     profPage:SetShown(id == "professions")
-    for tab, which in pairs({ [tabMakeup] = "makeup", [tabProfessions] = "professions" }) do
+    pvpPage:SetShown(id == "pvp")
+    for tab, which in pairs({ [tabMakeup] = "makeup", [tabProfessions] = "professions", [tabPvP] = "pvp" }) do
         if which == id then tab:LockHighlight() else tab:UnlockHighlight() end
     end
     if root:IsShown() then RefreshPage() end
@@ -469,7 +624,8 @@ end
 
 tabMakeup:SetScript("OnClick", function() ns.UI.AnalyticsSelectTab("makeup") end)
 tabProfessions:SetScript("OnClick", function() ns.UI.AnalyticsSelectTab("professions") end)
-K.analyticsMakeupPage, K.analyticsProfessionsPage = makeupPage, profPage
+tabPvP:SetScript("OnClick", function() ns.UI.AnalyticsSelectTab("pvp") end)
+K.analyticsMakeupPage, K.analyticsProfessionsPage, K.analyticsPvPPage = makeupPage, profPage, pvpPage
 
 function ns.UI.RefreshAnalytics()
     if root:IsShown() then RefreshPage() end

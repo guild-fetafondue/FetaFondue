@@ -8,6 +8,7 @@ local Gray, BOX_BACKDROP = K.Gray, K.BOX_BACKDROP
 --   Notes:      several notes shared between all officers who use the addon (one big note, a list of notes on the right)
 --   Shitlist:   characters the guild warns about
 --   Scheduling: the raid calendar
+--   Taxes:      who has given the 50 gold to the guild bank (UITaxes.lua)
 ---------------------------------------------------------------------------
 local panel = K.managementPanel
 
@@ -759,9 +760,10 @@ end
 -- gold line below it, on the base line
 local tabStrip = K.NewTabStrip(panel, -30)
 local schedTab = tabStrip:AddTab(0, "Scheduling")
-local blTab = tabStrip:AddTab(116, "Shitlist")
-local inactTab = tabStrip:AddTab(232, "Inactive")
-local chatTab = tabStrip:AddTab(348, "Notes")
+local taxTab = tabStrip:AddTab(116, "Taxes")
+local blTab = tabStrip:AddTab(232, "Shitlist")
+local inactTab = tabStrip:AddTab(348, "Inactive")
+local chatTab = tabStrip:AddTab(464, "Notes")
 local currentSub = "scheduling"
 
 local function ShowSub(id)
@@ -771,7 +773,8 @@ local function ShowSub(id)
     blPage:SetShown(id == "blacklist")
     schedPage:SetShown(id == "scheduling")
     inactPage:SetShown(id == "inactive")
-    for tab, which in pairs({ [chatTab] = "notes", [blTab] = "blacklist", [schedTab] = "scheduling", [inactTab] = "inactive" }) do
+    ns.UI.taxesPage:SetShown(id == "taxes")
+    for tab, which in pairs({ [chatTab] = "notes", [blTab] = "blacklist", [schedTab] = "scheduling", [inactTab] = "inactive", [taxTab] = "taxes" }) do
         if which == id then tab:LockHighlight() else tab:UnlockHighlight() end
     end
     if id == "notes" then
@@ -781,6 +784,8 @@ local function ShowSub(id)
         ns.UI.RefreshBlacklist()
     elseif id == "inactive" then
         ns.UI.RefreshInactive()
+    elseif id == "taxes" then
+        ns.UI.ShowTaxesPage()
     else
         ResetRaidRemove()
         ShowPreview()
@@ -789,6 +794,7 @@ local function ShowSub(id)
 end
 chatTab:SetScript("OnClick", function() ShowSub("notes") end)
 blTab:SetScript("OnClick", function() ShowSub("blacklist") end)
+taxTab:SetScript("OnClick", function() ShowSub("taxes") end)
 schedTab:SetScript("OnClick", function() ShowSub("scheduling") end)
 inactTab:SetScript("OnClick", function() ShowSub("inactive") end)
 

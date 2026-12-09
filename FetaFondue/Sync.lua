@@ -244,6 +244,7 @@ local HOURLY = {
     { "blacklist", function() S.AdvertiseBlacklist() end },
     { "bossids",  function() S.AdvertiseBossIDs() end },
     { "bank",     function() S.AdvertiseBank() end },
+    { "taxes",    function() S.AdvertiseTaxes() end },
     { "specs",    function() S.AdvertiseSpecs() end },
     { "cooldowns", function() S.AdvertiseCooldowns() end },
     { "joined",   function() S.AdvertiseJoined() end },
@@ -279,6 +280,8 @@ function S.StartSession()
     ns.After(ns.Random(30, 60), S.AdvertiseStatus)
     ns.After(ns.Random(35, 70), function() Category("bossids", true) end)
     ns.After(ns.Random(40, 80), function() Category("bank", true) end)
+    ns.After(85, function() Category("taxes", true) end)       -- (fixed times: the taxes are small and a new random call would shift the others)
+    ns.After(48, S.RequestTaxes)
     ns.After(ns.Random(50, 100), function() Category("specs", true) end)
     ns.After(ns.Random(55, 110), function() Category("cooldowns", true) end)
     ns.After(ns.Random(45, 90), function() Category("joined", true) end)
@@ -287,6 +290,7 @@ function S.StartSession()
     local function Hourly()
         for _, c in ipairs(HOURLY) do S.Gated(c[1], c[2]) end
         S.RequestBlacklist()
+        S.RequestTaxes()
         S.AdvertiseStatus()                    -- (always: it is the sign that I am here)
         S.AdvertiseOwnAchievements()
         ns.PurgeDeparted()
@@ -751,8 +755,29 @@ local function AdvertiseStats(guid, name, st)
 
     -- the race and the role (from the talents) of the character: for the guild's race and role charts
     -- crafts without smelting (for the "sweatiest crafter")
+    if st.rc and st.rc > 0 then
+        Enqueue(("RK|%s|%d"):format(guid, st.rc), "GUILD")        -- raids cleared
+    end
     if st.cx then       -- (also 0: it tells the others not to use the old total, which still has smelting in it)
         Enqueue(("X|%s|%d"):format(guid, st.cx), "GUILD")
+    end
+    -- the PvP numbers of the game's statistics (duels, battlegrounds): PV|guid|name=number,name=number (several messages when there are many)
+    if ns.Stats and ns.Stats.PVP_STATS then
+        local keys = {}
+        for k in pairs(ns.Stats.PVP_STATS) do if (tonumber(st[k]) or 0) > 0 then keys[#keys + 1] = k end end
+        table.sort(keys)
+        local parts, len = {}, 0
+        local function Flush()
+            if #parts > 0 then Enqueue(("PV|%s|%s"):format(guid, table.concat(parts, ",")), "GUILD") end
+            parts, len = {}, 0
+        end
+        for _, k in ipairs(keys) do
+            local item = k .. "=" .. math.floor(st[k])
+            if len + #item + 1 > 170 then Flush() end
+            parts[#parts + 1] = item
+            len = len + #item + 1
+        end
+        Flush()
     end
     -- the numbers taken from the game's own statistics (fish caught, deaths from falling, times camped)
     if st.fish then
@@ -846,6 +871,29 @@ local function HandleCraftsX(text)
     end
 end
 
+-- raids cleared by a character: RK|guid|number. Only the higher number is ever kept (like the crafts).
+local function HandleRaidsRK(text)
+    local guid, rc = text:match("^RK|([^|]+)|(%d+)$")
+    if not guid then return end
+    rc = math.min(tonumber(rc), S.STAT_CAP.rc)
+    local st
+    if guid == ns.myGUID then
+        local own = ns.GetOwn()
+        st = own and own.stats
+    elseif not ns.IsMine(guid) then
+        local members = ns.GetMembers()
+        local m = members and members[guid]
+        if not m then return end
+        m.stats = m.stats or { d = 0, b = 0, c = 0, g = 0, rev = 0 }
+        st = m.stats
+    end
+    if not st then return end
+    if (st.rc or 0) < rc then
+        st.rc = rc
+        Refresh()
+    end
+end
+
 -- the game's own statistics of a character: S|guid|fish|fall|camp. Each number only ever goes up.
 local function HandleGameStats(text)
     local guid, fish, fall, camp = text:match("^S|([^|]+)|(%d+)|(%d+)|(%d+)$")
@@ -866,6 +914,33 @@ local function HandleGameStats(text)
     for field, value in pairs({ fish = fish }) do
         value = math.min(tonumber(value), S.STAT_CAP.fish)
         if value > (st[field] or 0) then st[field], up = value, true end
+    end
+    if up then Refresh() end
+end
+
+-- the PvP numbers of a character: PV|guid|name=number,... Only names that are known are taken, only a higher number replaces a lower.
+local PVP_CAP = 5000000
+local function HandlePvP(text)
+    local guid, list = text:match("^PV|([^|]+)|(.+)$")
+    if not guid or not ns.Stats or not ns.Stats.PVP_STATS then return end
+    local st
+    if guid == ns.myGUID then
+        local own = ns.GetOwn()
+        st = own and own.stats
+    elseif not ns.IsMine(guid) then
+        local members = ns.GetMembers()
+        local m = members and members[guid]
+        if not m then return end
+        m.stats = m.stats or { d = 0, b = 0, c = 0, g = 0, rev = 0 }
+        st = m.stats
+    end
+    if not st then return end
+    local up = false
+    for name, value in list:gmatch("(%a+)=(%d+)") do
+        if ns.Stats.PVP_STATS[name] then
+            value = math.min(tonumber(value) or 0, PVP_CAP)
+            if value > (st[name] or 0) then st[name], up = value, true end
+        end
     end
     if up then Refresh() end
 end
@@ -1044,6 +1119,122 @@ local function HandleGuildBank(text)
     if ns.Stats and ns.Stats.NoteGuildBank and ns.Stats.NoteGuildBank(money, ts, by) then Refresh() end
 end
 
+---------------------------------------------------------------------------
+-- Taxes (Taxes.lua): the deposits somebody saw in the guild bank log, the officers' changes to the list, and when the log was last read.
+--   TX|time|copper|L or R|name      a deposit seen by the sender (L = read in the bank log, R = reported by the donor's own addon)
+--   TY|...                         the same, passed on after somebody asked (any guildmate)
+--   TM|rev|time|state|copper|guid|by|name   an officer's change to one row (accepted from officers only; officers repeat theirs)
+--   TL|time                        somebody read the bank log at this time
+--   TQ|count|newest                a guildmate who logs in asks what the guild knows
+---------------------------------------------------------------------------
+local TAX_RELAY_MAX = 80
+local taxHeard, taxRelayed, taxSeenSent = -1000, -1000, -1e9
+
+local function TaxDepositMessage(r, kind)
+    return ("%s|%d|%d|%s|%s"):format(kind or "TX", r.ts, r.c, r.src == "L" and "L" or "R", Clean(r.n))
+end
+
+local function TaxManualMessage(guid, m)
+    return ("TM|%d|%d|%d|%d|%s|%s|%s"):format(m.rev or 0, m.ts or 0, m.st or 0, m.amt or 0, Clean(guid), Clean(m.by), Clean(m.name))
+end
+
+-- a deposit I saw: tell the guild at once
+function S.SendTaxDeposit(r)
+    if ns.guildName and r then Enqueue(TaxDepositMessage(r), "GUILD") end
+end
+
+-- an officer changed a row
+function S.SendTaxManual(guid, m)
+    if ns.guildName and m then Enqueue(TaxManualMessage(guid, m), "GUILD") end
+end
+
+-- I read the bank log (at most once a minute)
+function S.SendTaxSeen(ts)
+    if not ns.guildName or ns.Now() - taxSeenSent < 60 then return end
+    taxSeenSent = ns.Now()
+    Enqueue(("TL|%d"):format(ts), "GUILD")
+end
+
+local function TaxFacts()
+    if ns.Taxes.LogSeen() > 0 then Enqueue(("TL|%d"):format(ns.Taxes.LogSeen()), "GUILD") end
+end
+
+-- hourly (and at login): the deposits I saw myself, the officers' entries (officers only) and when the log was last read
+function S.AdvertiseTaxes()
+    if not (ns.guildName and ns.Taxes) then return end
+    for _, r in ipairs(ns.Taxes.Deposits(true, 60)) do Enqueue(TaxDepositMessage(r), "GUILD") end
+    if ns.CanModerate() then
+        for i, e in ipairs(ns.Taxes.ManualEntries()) do
+            if i > TAX_RELAY_MAX then break end
+            Enqueue(TaxManualMessage(e.guid, e.m), "GUILD")
+        end
+    end
+    TaxFacts()
+end
+
+-- everybody keeps what the guild knows and passes it on, like the shitlist: the ones who log in ask, and a guildmate who has more or
+-- newer records answers (after a random wait, and not when somebody else answered meanwhile). The officers' entries are only
+-- passed on by officers, so nobody else can make one up.
+function S.RequestTaxes()
+    if not (ns.guildName and started and ns.Taxes) then return end
+    local count, newest = ns.Taxes.Digest()
+    Enqueue(("TQ|%d|%d"):format(count, newest), "GUILD")
+end
+
+function S.RelayTaxes()
+    if not (ns.guildName and ns.Taxes) then return end
+    taxRelayed = ns.Now()
+    for _, r in ipairs(ns.Taxes.Deposits(false, TAX_RELAY_MAX)) do Enqueue(TaxDepositMessage(r, "TY"), "GUILD") end
+    if ns.CanModerate() then
+        for i, e in ipairs(ns.Taxes.ManualEntries()) do
+            if i > TAX_RELAY_MAX then break end
+            Enqueue(TaxManualMessage(e.guid, e.m), "GUILD")
+        end
+    end
+    TaxFacts()
+end
+
+local function HandleTaxAsk(text)
+    local count, newest = text:match("^TQ|(%d+)|(%d+)$")
+    if not count or not ns.Taxes then return end
+    local mine, mineNewest = ns.Taxes.Digest()
+    if mine == 0 then return end
+    if not (mineNewest > tonumber(newest) or mine > tonumber(count)) then return end      -- nothing the asker lacks
+    local asked = ns.Now()
+    ns.After(ns.Random(50, 250) / 10, function()
+        if taxHeard > asked then return end                      -- somebody else answered meanwhile
+        if ns.Now() - taxRelayed < 120 then return end
+        S.RelayTaxes()
+    end)
+end
+
+local function HandleTaxDeposit(text, sender)
+    local kind, ts, copper, src, name = text:match("^T([XY])|(%d+)|(%d+)|([LR])|(.+)$")
+    if not kind or not ns.Taxes then return end
+    if kind == "Y" then taxHeard = ns.Now() end
+    if ns.Taxes.ReceiveDeposit(sender, ns.CleanText(name), copper, ts, src, kind == "Y") then Refresh() end
+end
+
+local function HandleTaxManual(text, sender)
+    local rev, ts, st, amt, guid, by, name = text:match("^TM|(%d+)|(%d+)|(%d)|(%d+)|([^|]+)|([^|]*)|(.*)$")
+    if not rev or not ns.Taxes then return end
+    if not ns.IsOfficerSender(sender) then
+        ns.Debug("ignored a taxes change from a non-officer: " .. tostring(sender))
+        return
+    end
+    rev, ts = tonumber(rev), tonumber(ts)
+    if rev <= 1100000000 or rev > ns.Time() + 2 * 86400 or ts > ns.Time() + 600 then return end
+    if ns.Taxes.ApplyManual(guid, rev, ts, st, amt, ns.CleanText(by), ns.CleanText(name)) then
+        ns.Taxes.Changed()
+        Refresh()
+    end
+end
+
+local function HandleTaxSeen(text)
+    local ts = text:match("^TL|(%d+)$")
+    if ts and ns.Taxes and ns.Taxes.NoteLogSeen(ts) then Refresh() end
+end
+
 -- How far a number about a character is believed. The counters only ever go up, so a wrong high number could never be corrected:
 --   * nothing above STAT_CAP (a ceiling far above what anybody has reached),
 --   * a message about a character is only taken from somebody who is in the guild, about a character who is in the guild,
@@ -1051,7 +1242,7 @@ end
 --   * what somebody ELSE passes on (a relay for an offline guildie) may raise a number that is already known only by
 --     STAT_STEP, and only once per STAT_GAP; the real owner's own message fixes the rest the next time he logs in.
 --     A character we know (almost) nothing about may be filled in up to the ceiling at once.
-S.STAT_CAP = { d = 3000, b = 30000, c = 300000, g = 1e12, fish = 200000 }
+S.STAT_CAP = { d = 3000, b = 30000, c = 300000, g = 1e12, fish = 200000, rc = 3000 }
 local STAT_STEP = { d = 25, b = 250, c = 2500, g = 1e8 }
 local STAT_FRESH = { d = 5, b = 50, c = 500, g = 1e7 }       -- (at or below this a record counts as new)
 local STAT_GAP = 600
@@ -2178,12 +2369,18 @@ function S.OnMessage(text, sender, channel)
     elseif kind == "Y|" then HandleRequests(text)
     elseif kind == "T|" then HandleStats(text, sender)
     elseif kind == "X|" then HandleCraftsX(text)
+    elseif kind == "RK" then HandleRaidsRK(text)
     elseif kind == "SP" then HandleSpecs(text)
     elseif kind == "PS" then HandleCharSpec(text)
     elseif kind == "PX" then HandleSetups(text)
     elseif kind == "CD" then HandleCooldowns(text)
     elseif kind == "S|" then HandleGameStats(text)
+    elseif kind == "PV" then HandlePvP(text)
     elseif kind == "GB" then HandleGuildBank(text)
+    elseif kind == "TX" or kind == "TY" then HandleTaxDeposit(text, sender)
+    elseif kind == "TM" then HandleTaxManual(text, sender)
+    elseif kind == "TL" then HandleTaxSeen(text)
+    elseif kind == "TQ" then HandleTaxAsk(text)
     elseif kind == "J|" then HandleJoined(text)
     elseif kind == "AC" then HandleAchievement(text, sender)
     elseif kind == "AX" then HandleAchievementRevoke(text, sender)
