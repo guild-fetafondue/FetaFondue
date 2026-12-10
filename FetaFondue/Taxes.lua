@@ -12,6 +12,9 @@ local ns = select(2, ...)
 --     shows the same deposit later it becomes Verified.
 --   * "Manual": an officer typed the amount. It replaces what the records said up to that moment; deposits that come later
 --     are added on top.
+-- Every deposit of every guildmate is recorded, whatever his level or rank: a player is only listed once he is level 60 and at the rank
+-- (see GetRows), and then his row shows what he has given so far. A row counts as PAID (check mark, green) only when the gold given on
+-- or after T.SINCE (6 December 2026) adds up to 50 gold; gold given before that day is shown in the total but does not make it green.
 -- Alts: the list has one row per player, named after his main (or after the alt that is level 60 when the main is not), and a
 -- donation of any of his characters counts for that row. The links are the ones the dashboard already uses (ns.GetOriginalOf).
 --
@@ -24,7 +27,8 @@ T.REQUIRED = 500000             -- 50 gold, in copper
 T.LEVEL = 60
 T.STALE = 12 * 3600             -- officers are reminded when nobody has read the bank log for this long
 T.NAG_EVERY = 3 * 3600
-T.MAX_DEPOSITS = 400
+T.MAX_DEPOSITS = 1000           -- every deposit of every guildmate is kept (also of players who are not on the list yet), the oldest go first
+T.SINCE = 1796515200            -- 6 December 2026, 00:00 UTC: the day the guild decided on the 50 gold; only gold given from then on counts as paid
 T.MAX_COPPER = 1000000000       -- 100,000 gold: nothing bigger is believed
 T.SETTLE = 3600                 -- the log only says "n hours ago": a deposit this close to an officer's edit may or may not be in it
 
@@ -111,6 +115,20 @@ local function Prune(d)
     if #d.deposits <= T.MAX_DEPOSITS then return end
     table.sort(d.deposits, function(a, b) return a.ts > b.ts end)
     while #d.deposits > T.MAX_DEPOSITS do table.remove(d.deposits) end
+end
+
+-- "6 Dec" (the day the 50 gold counts from), for the column and the tooltip
+function T.SinceText()
+    local z = math.floor(T.SINCE / 86400) + 719468
+    local MONTHS = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" }
+    local era = math.floor(z / 146097)
+    local doe = z - era * 146097
+    local yoe = math.floor((doe - math.floor(doe / 1460) + math.floor(doe / 36524) - math.floor(doe / 146096)) / 365)
+    local doy = doe - (365 * yoe + math.floor(yoe / 4) - math.floor(yoe / 100))
+    local mp = math.floor((5 * doy + 2) / 153)
+    local d = doy - math.floor((153 * mp + 2) / 5) + 1
+    local m = mp < 10 and mp + 3 or mp - 9
+    return ("%d %s"):format(d, MONTHS[m])
 end
 
 function T.Changed()
@@ -377,7 +395,8 @@ end
 
 ---------------------------------------------------------------------------
 -- The list: one row per player. Returns rows, paid, total.
---   row = { key, name, class, level, rank, amount, status ("V" verified, "R" reported, "M" manual, nil = nothing yet), paid, manual }
+--   row = { key, name, class, level, rank, amount (all the gold so far), since (the gold given on or after T.SINCE),
+--           status ("V" verified, "R" reported, "M" manual, nil = nothing yet), paid (since >= 50 gold), manual }
 -- Not yet paid first, then paid, each in alphabetical order.
 ---------------------------------------------------------------------------
 function T.GetRows()
@@ -421,13 +440,18 @@ function T.GetRows()
     end
 
     local function Row(f, who, man)
-        local amount, hasL, hasR = 0, false, false
+        local amount, since, hasL, hasR = 0, 0, false, false
         local overriding = man and man.st == 0
         local after = overriding and ((man.ts or 0) + T.SETTLE) or nil
-        if overriding then amount = man.amt or 0 end
+        if overriding then
+            amount = man.amt or 0
+            -- what an officer typed after the day counts as given since then: he knows what the player gave
+            if (man.ts or 0) >= T.SINCE then since = amount end
+        end
         for _, r in ipairs(f.deps) do
             if not after or r.ts > after then
                 amount = amount + r.c
+                if r.ts >= T.SINCE then since = since + r.c end
                 if r.src == "L" then hasL = true else hasR = true end
             end
         end
@@ -436,7 +460,7 @@ function T.GetRows()
         return {
             key = f.key, guid = who and who.guid, name = who and ns.DisplayName(who.name) or (man and man.name) or "?",
             class = who and who.class, level = who and who.level, rank = who and who.rank,
-            amount = amount, status = status, paid = amount >= T.REQUIRED, manual = overriding and true or false,
+            amount = amount, since = since, status = status, paid = since >= T.REQUIRED, manual = overriding and true or false,
         }
     end
 

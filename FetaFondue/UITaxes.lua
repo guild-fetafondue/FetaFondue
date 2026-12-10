@@ -6,7 +6,8 @@ local T = ns.Taxes
 
 ---------------------------------------------------------------------------
 -- The Taxes page in Management (the tab is made in UIManagement.lua): one row per player who has to give 50 gold to the guild bank.
--- Not yet paid first; a row that has paid shows a green glow. Officers can change an amount, add a player and take one off.
+-- Not yet paid first. A row is paid when 50 gold were given on or after the day the guild decided on it (T.SINCE): it gets a check mark and
+-- a green glow; gold given before that day only shows in the total. Officers can change an amount, add a player and take one off.
 ---------------------------------------------------------------------------
 local page = K.NewPanel("FetaFondueTaxesPage", K.managementPanel, 800, 590)
 page:SetPoint("TOPLEFT", K.managementPanel, "TOPLEFT", 0, 0)
@@ -15,29 +16,31 @@ ns.UI.taxesPage = page
 
 local intro = page:Text("GameFontDisableSmall", 0, -66, 800)
 intro:SetText("|cff40e060Verified|r = seen in the guild bank log     |cff60b0ffReported|r = the donor's own addon saw it     |cffffd100Manual|r = an officer typed it")
-local colName = page:Text("GameFontNormalSmall", 12, -98, 150)
+local colName = page:Text("GameFontNormalSmall", 20, -98, 170)
 colName:SetText("Player")
-local colRank = page:Text("GameFontNormalSmall", 170, -98, 90)
+-- columns (x inside a row): Player 12 (170 wide), Rank 190, Donated 288, Since <date> 372 (the check mark), Status 452; the headers sit 8 to the RIGHT of the row x (the list box has an inset; measured on a screenshot, 1.1.26)
+local colRank = page:Text("GameFontNormalSmall", 198, -98, 90)
 colRank:SetText("Rank")
-local colGold = page:Text("GameFontNormalSmall", 270, -98, 110)
+local colGold = page:Text("GameFontNormalSmall", 296, -98, 80)
 colGold:SetText("Donated")
-local colStatus = page:Text("GameFontNormalSmall", 390, -98, 100)
+local colSince = page:Text("GameFontNormalSmall", 372, -98, 80)
+colSince:SetText("Since " .. T.SinceText())
+local colStatus = page:Text("GameFontNormalSmall", 460, -98, 70)
 colStatus:SetText("Status")
-local summary = page:Text("GameFontDisableSmall", 330, -98, 200, "RIGHT")
-local ignoredCount = page:Text("GameFontNormalSmall", 548, -98, 240)
+local ignoredCount = page:Text("GameFontNormalSmall", 578, -98, 210)
 
 local box = CreateFrame("Frame", nil, page, "BackdropTemplate")
 box:SetBackdrop(K.BOX_BACKDROP)
 box:SetBackdropColor(0.045, 0.045, 0.05, 0.95)
 box:SetBackdropBorderColor(0.22, 0.22, 0.25, 1)
 box:SetPoint("TOPLEFT", page, "TOPLEFT", 0, -116)
-box:SetSize(530, 380)
+box:SetSize(560, 380)
 local ignoredBox = CreateFrame("Frame", nil, page, "BackdropTemplate")
 ignoredBox:SetBackdrop(K.BOX_BACKDROP)
 ignoredBox:SetBackdropColor(0.045, 0.045, 0.05, 0.95)
 ignoredBox:SetBackdropBorderColor(0.22, 0.22, 0.25, 1)
-ignoredBox:SetPoint("TOPLEFT", page, "TOPLEFT", 544, -116)
-ignoredBox:SetSize(256, 380)
+ignoredBox:SetPoint("TOPLEFT", page, "TOPLEFT", 574, -116)
+ignoredBox:SetSize(226, 380)
 
 local selected = nil       -- key of the selected row
 
@@ -51,21 +54,26 @@ local function RenderRow(row, item)
     if not row.cName then
         row.cName = row:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
         row.cName:SetPoint("LEFT", row, "LEFT", 12, 0)
-        row.cName:SetWidth(150)
+        row.cName:SetWidth(170)
         row.cName:SetJustifyH("LEFT")
         row.cName:SetWordWrap(false)
         row.cRank = row:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
-        row.cRank:SetPoint("LEFT", row, "LEFT", 170, 0)
+        row.cRank:SetPoint("LEFT", row, "LEFT", 190, 0)
         row.cRank:SetWidth(90)
         row.cRank:SetJustifyH("LEFT")
         row.cRank:SetWordWrap(false)
         row.cGold = row:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
-        row.cGold:SetPoint("LEFT", row, "LEFT", 270, 0)
-        row.cGold:SetWidth(110)
+        row.cGold:SetPoint("LEFT", row, "LEFT", 288, 0)
+        row.cGold:SetWidth(80)
         row.cGold:SetJustifyH("LEFT")
+        row.cGold:SetWordWrap(false)
+        row.check = row:CreateTexture(nil, "OVERLAY")
+        row.check:SetTexture("Interface\\Buttons\\UI-CheckBox-Check")
+        row.check:SetSize(20, 20)
+        row.check:SetPoint("LEFT", row, "LEFT", 380, 0)
         row.cStatus = row:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
-        row.cStatus:SetPoint("LEFT", row, "LEFT", 390, 0)
-        row.cStatus:SetWidth(100)
+        row.cStatus:SetPoint("LEFT", row, "LEFT", 452, 0)
+        row.cStatus:SetWidth(70)
         row.cStatus:SetJustifyH("LEFT")
         row.glow = row:CreateTexture(nil, "BACKGROUND")
         row.glow:SetAllPoints()
@@ -78,16 +86,16 @@ local function RenderRow(row, item)
     if item.note then
         row.cName:SetText(Gray(item.note))
         row.cRank:SetText("") row.cGold:SetText("") row.cStatus:SetText("")
-        row.glow:Hide() row.sel:Hide()
+        row.glow:Hide() row.sel:Hide() row.check:Hide()
         row.onClick, row.onEnter, row.onRightClick = nil, nil, nil
         return
     end
     if item.ignored then
         local ig = item.ignored
-        row.cName:SetWidth(210)
+        row.cName:SetWidth(170)
         row.cName:SetText(K.ClassColored(ig.name, ig.class))
         row.cRank:SetText("") row.cGold:SetText("") row.cStatus:SetText("")
-        row.glow:Hide() row.sel:Hide()
+        row.glow:Hide() row.sel:Hide() row.check:Hide()
         row.onClick, row.onEnter = nil, nil
         row.onRightClick = function()
             if not ns.CanModerate() then return end
@@ -97,7 +105,7 @@ local function RenderRow(row, item)
         end
         return
     end
-    row.cName:SetWidth(150)
+    row.cName:SetWidth(170)
     local r = item.row
     row.cName:SetText(K.ClassColored(r.name, r.class))
     row.cRank:SetText(Gray(r.rank or ""))
@@ -105,6 +113,7 @@ local function RenderRow(row, item)
     row.cGold:SetText(r.paid and ("|cff40e060" .. gold .. "|r") or (r.amount > 0 and ("|cffffa040" .. gold .. "|r") or Gray(gold)))
     row.cStatus:SetText(STATUS[r.status or ""] or Gray("-"))
     row.glow:SetShown(r.paid)
+    row.check:SetShown(r.paid)
     row.sel:SetShown(selected == r.key)
     row.onClick = function()
         selected = r.key
@@ -122,14 +131,17 @@ local function RenderRow(row, item)
     row.onEnter = function(f)
         GameTooltip:SetOwner(f, "ANCHOR_RIGHT")
         GameTooltip:SetText(r.name, 1, 1, 1)
-        GameTooltip:AddLine(("%s of %s"):format(T.GoldText(r.amount), T.GoldText(T.REQUIRED)), 0.6, 0.6, 0.6)
+        GameTooltip:AddLine(("%s of %s since %s"):format(T.GoldText(r.since or 0), T.GoldText(T.REQUIRED), T.SinceText()), 0.6, 0.6, 0.6)
+        if r.amount > (r.since or 0) then
+            GameTooltip:AddLine(("%s given before that"):format(T.GoldText(r.amount - (r.since or 0))), 0.6, 0.6, 0.6)
+        end
         if r.manual then GameTooltip:AddLine("Set by an officer", 1, 0.82, 0) end
         GameTooltip:Show()
     end
 end
-local list = K.CreateScrollList(box, 530 - 8 - 28, 380 - 16, 26, RenderRow, { stripes = true })
+local list = K.CreateScrollList(box, 560 - 8 - 28, 380 - 16, 26, RenderRow, { stripes = true })
 list.frame:SetPoint("TOPLEFT", box, "TOPLEFT", 6, -8)
-local ignoredList = K.CreateScrollList(ignoredBox, 256 - 8 - 28, 380 - 16, 26, RenderRow, { stripes = true })
+local ignoredList = K.CreateScrollList(ignoredBox, 226 - 8 - 28, 380 - 16, 26, RenderRow, { stripes = true })
 ignoredList.frame:SetPoint("TOPLEFT", ignoredBox, "TOPLEFT", 6, -8)
 
 local warning = page:Text("GameFontNormalSmall", 0, -502, 800)
@@ -141,6 +153,8 @@ addButton:SetPoint("TOPLEFT", page, "TOPLEFT", 0, -540)
 local removeButton = K.NewButton(page, "Remove")
 removeButton:SetSize(100, 26)
 removeButton:SetPoint("LEFT", addButton, "RIGHT", 8, 0)
+
+local summary = page:Text("GameFontDisableSmall", 360, -546, 200, "RIGHT")
 
 local rowsNow = {}
 local function Selected()

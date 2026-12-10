@@ -1127,7 +1127,7 @@ end
 --   TL|time                        somebody read the bank log at this time
 --   TQ|count|newest                a guildmate who logs in asks what the guild knows
 ---------------------------------------------------------------------------
-local TAX_RELAY_MAX = 80
+local TAX_RELAY_MAX = 150
 local taxHeard, taxRelayed, taxSeenSent = -1000, -1000, -1e9
 
 local function TaxDepositMessage(r, kind)
@@ -1162,7 +1162,7 @@ end
 -- hourly (and at login): the deposits I saw myself, the officers' entries (officers only) and when the log was last read
 function S.AdvertiseTaxes()
     if not (ns.guildName and ns.Taxes) then return end
-    for _, r in ipairs(ns.Taxes.Deposits(true, 60)) do Enqueue(TaxDepositMessage(r), "GUILD") end
+    for _, r in ipairs(ns.Taxes.Deposits(true, 100)) do Enqueue(TaxDepositMessage(r), "GUILD") end
     if ns.CanModerate() then
         for i, e in ipairs(ns.Taxes.ManualEntries()) do
             if i > TAX_RELAY_MAX then break end
