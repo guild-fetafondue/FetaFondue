@@ -305,20 +305,53 @@ local function RefreshRaces()
     raceChart:Set(rows, biggest)
 end
 
--- talent trees (horizontal), the label carries the class: "Enhancement Shaman"
+-- talent trees (horizontal), the label carries the class: "Enhancement Shaman". The most common first; a list that scrolls, so every spec is there
 local specBox = NewBox(makeupPage, COLX[1], ROWY[2], BW, BH)
-local specChart = NewHChart(specBox, "Spec distribution", 11, { width = 234, label = 128, valueW = 24, row = 22, barH = 11 }, MIXED)
+BoxTitle(specBox, "Spec distribution")
+local SPEC_W, SPEC_LABEL, SPEC_VALUE, SPEC_ROW = 234, 124, 22, 22
+local SPEC_TRACK = SPEC_W - SPEC_LABEL - 6 - 4 - SPEC_VALUE - 8
+local function SpecRow(row, item)
+    if not row.specFill then
+        row.specTrack = row:CreateTexture(nil, "BACKGROUND")
+        row.specTrack:SetSize(SPEC_TRACK, 11)
+        row.specTrack:SetPoint("LEFT", row, "LEFT", SPEC_LABEL + 6, 0)
+        row.specTrack:SetColorTexture(0.09, 0.09, 0.1, 1)
+        row.specFill = row:CreateTexture(nil, "ARTWORK")
+        row.specFill:SetPoint("LEFT", row.specTrack, "LEFT", 0, 0)
+        row.specFill:SetHeight(11)
+        row.specValue = row:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+        row.specValue:SetPoint("RIGHT", row, "RIGHT", -8, 0)
+        row.specValue:SetWidth(SPEC_VALUE)
+        row.specValue:SetJustifyH("RIGHT")
+    end
+    row.text:ClearAllPoints()
+    row.text:SetPoint("LEFT", row, "LEFT", 0, 0)
+    row.text:SetWidth(SPEC_LABEL)
+    row.text:SetText(item.label)
+    row.barTitle, row.barCount = item.title, item.count          -- (what the hover and the tests look for)
+    local c = item.color
+    row.specFill:SetColorTexture(c[1], c[2], c[3], 1)
+    row.specFill:SetWidth(item.biggest > 0 and math.max(1, SPEC_TRACK * item.count / item.biggest) or 1)
+    row.specFill:SetShown(item.count > 0)
+    row.specValue:SetText(tostring(item.count))
+    row.onEnter = function(self)
+        ShowNames(self, item.title, item.count, item.names, item.classes, nil, true, item.extra)
+    end
+end
+local specList = K.CreateScrollList(specBox, SPEC_W, BH - 38 - 10, SPEC_ROW, SpecRow, { insideTrack = true })
+specList.frame:SetPoint("TOPLEFT", specBox, "TOPLEFT", 14, -38)
+ns.UI.SpecListFrame = specList.frame
 local function RefreshSpecs()
     local list, known, unknown, biggest, unkNames, unkClasses = ns.GetSpecDistribution()
-    local rows = {}
+    local big = math.max(biggest, unknown)
+    local items = {}
     for i, e in ipairs(list) do
-        rows[i] = { title = e.label, label = K.ClassColored(e.label, e.class), count = e.count, names = e.names, classes = e.classes, noPercent = true, color = MIXED[(i - 1) % #MIXED + 1] }
+        items[i] = { title = e.label, label = K.ClassColored(e.label, e.class), count = e.count, names = e.names, classes = e.classes,
+            color = MIXED[(i - 1) % #MIXED + 1], biggest = big }
     end
-    local keep = {}
-    for i = 1, math.min(#rows, 10) do keep[i] = rows[i] end
-    keep[#keep + 1] = { title = "Unknown spec", label = Gray("Unknown"), count = unknown, names = unkNames, classes = unkClasses, noPercent = true, color = UNKNOWN_COLOR,
-        extra = "No talent data shared yet" }
-    specChart:Set(keep, known + unknown, math.max(biggest, unknown))
+    items[#items + 1] = { title = "Unknown spec", label = Gray("Unknown"), count = unknown, names = unkNames, classes = unkClasses,
+        color = UNKNOWN_COLOR, extra = "No talent data shared yet", biggest = big }
+    specList:Render(items, true)
 end
 
 -- roles (vertical)
@@ -370,13 +403,15 @@ local specializationBox = NewBox(profPage, COLX[2], 0, BW, 362)
 local specializationChart = NewHChart(specializationBox, "Specializations", 13, { width = 234, icon = 16, label = 100, valueW = 26, row = 24, barH = 12 }, PROF_COLORS)
 local function RefreshSpecializations()
     local list, total, biggest = ns.GetSpecializationDistribution()
-    local rows, lastKey = {}, nil
+    local rows, lastKey, n = {}, nil, 0
     for _, e in ipairs(list) do
         if e.key ~= lastKey then
             lastKey = e.key
             rows[#rows + 1] = { header = true, label = "|cffffd100" .. ns.Professions.ProfessionName(e.key) .. "|r" }
         end
-        local color = PROF_COLORS[((tonumber(e.key) or 0) % #PROF_COLORS) + 1]
+        -- every specialization has a colour of its own (Dragonscale and Tribal were the same one)
+        n = n + 1
+        local color = PROF_COLORS[(n - 1) % #PROF_COLORS + 1]
         rows[#rows + 1] = { title = e.name, label = e.short or e.name, count = e.count, names = e.names, classes = e.classes, icon = e.icon, noPercent = true, color = color }
     end
     specializationChart:Set(rows, total, biggest)

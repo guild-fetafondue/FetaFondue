@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## Title: FetaFondue
 ## Notes: Guild addon for FetaFondue: who is online and where, guild stats, and the Sweatshop (who can craft what, requests), events and inspect.
-## Version: 1.1.28
+## Version: 1.1.31
 ## OptionalDeps: ProfessionMaster
 ## SavedVariables: FetaFondueDB
 
@@ -16,6 +16,7 @@ Inspect.lua
 Composition.lua
 Officer.lua
 Blacklist.lua
+Pugs.lua
 Taxes.lua
 Achievements.lua
 Raids.lua
@@ -38,6 +39,7 @@ UIToast.lua
 UIComposition.lua
 UICalendar.lua
 UITaxes.lua
+UIPugs.lua
 UIManagement.lua
 UIDiscord.lua
 UIRaidInfo.lua

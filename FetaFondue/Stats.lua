@@ -209,8 +209,8 @@ function ns.GetOnlineMembers(includeOffline)
     return out
 end
 
--- Members who have not been online for `days` days or more (default 30), for the Inactive tab of Management. A main and all his alts are
--- judged together: when any of them was online (or is not known to have been away that long) none of them is listed. Somebody
+-- Members who have not been online for `days` days or more (default 30), for the Inactive tab of Management. Known alts are never listed (not as
+-- inactive and not as ignored); a main is judged together with his alts: when any of them was online (or is not known to have been away that long) he is not listed. Somebody
 -- the game gives no last-online time for is never listed. Returns the inactive ones and the ones the officer chose to ignore,
 -- each { guid, name, fullName, class, rank, rankIndex, days, offlineFor }, the longest away first.
 -- The ignore list is this officer's own (gd.inactiveIgnore[guid] = true); a character who left the guild is dropped from it.
@@ -224,13 +224,21 @@ function ns.GetInactiveMembers(days)
     for guid in pairs(gd.inactiveIgnore) do
         if not roster.byGUID[guid] then gd.inactiveIgnore[guid] = nil end
     end
-    local function Key(guid) return ns.GetOriginalOf(guid) or guid end
+    -- the main of every character that is a known alt (set by an officer or recognised); looked up once
+    local mainOf = {}
+    for _, e in ipairs(roster.list) do
+        if e.guid then mainOf[e.guid] = ns.GetOriginalOf(e.guid) or false end
+    end
+    local function Key(guid) return mainOf[guid] or guid end
     local familyActive = {}
     for _, e in ipairs(roster.list) do
         if e.guid and (e.online or e.offlineFor == nil or e.offlineFor < limit) then familyActive[Key(e.guid)] = true end
     end
     for _, e in ipairs(roster.list) do
-        if e.guid and not e.online and e.offlineFor and e.offlineFor >= limit then
+        -- a known alt is not counted at all: not inactive and not in the ignored list (his main speaks for him)
+        if e.guid and mainOf[e.guid] then
+            -- (nothing)
+        elseif e.guid and not e.online and e.offlineFor and e.offlineFor >= limit then
             local rec = { guid = e.guid, name = ns.DisplayName(e.name), fullName = e.name, class = e.class, rank = e.rank, rankIndex = e.rankIndex,
                           days = math.floor(e.offlineFor / 86400), offlineFor = e.offlineFor }
             if gd.inactiveIgnore[e.guid] then
@@ -394,7 +402,7 @@ function ns.GetRoleDistribution()
 end
 
 -- Which talent tree each character mainly plays, as the player details show it ("Enhancement Shaman"): { { label, count, names, classes, class } },
--- grouped by class (the class with the most common spec first), known, unknown, biggest, unknown names and classes. The tree is shared by every addon user (PS message) or comes from an
+-- the most common spec first, known, unknown, biggest, unknown names and classes. The tree is shared by every addon user (PS message) or comes from an
 -- inspect profile we hold.
 function ns.GetSpecDistribution()
     local rows, order, known, unknown, unkNames, unkClasses = {}, {}, 0, 0, {}, {}
@@ -429,21 +437,8 @@ function ns.GetSpecDistribution()
             table.insert(unkClasses, c.class or "")
         end
     end
-    -- grouped by class: the class whose best spec has the most characters comes first (then the class with more characters
-    -- overall); inside a class the more common spec comes first
-    local classBest, classAll = {}, {}
-    for _, r in ipairs(order) do
-        local k = r.class or ""
-        classBest[k] = math.max(classBest[k] or 0, r.count)
-        classAll[k] = (classAll[k] or 0) + r.count
-    end
+    -- the spec with the most characters first (the same order as the class chart), the name decides between equal counts
     table.sort(order, function(a, b)
-        local ka, kb = a.class or "", b.class or ""
-        if ka ~= kb then
-            if classBest[ka] ~= classBest[kb] then return classBest[ka] > classBest[kb] end
-            if classAll[ka] ~= classAll[kb] then return classAll[ka] > classAll[kb] end
-            return ka < kb
-        end
         if a.count ~= b.count then return a.count > b.count end
         return a.label < b.label
     end)

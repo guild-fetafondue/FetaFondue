@@ -242,6 +242,7 @@ local HOURLY = {
     { "altlinks", function() S.AdvertiseAltLinks() end },
     { "notes",    function() S.AdvertiseNoteHeader() end },
     { "blacklist", function() S.AdvertiseBlacklist() end },
+    { "pugs",     function() S.AdvertisePugs() end },
     { "bossids",  function() S.AdvertiseBossIDs() end },
     { "bank",     function() S.AdvertiseBank() end },
     { "taxes",    function() S.AdvertiseTaxes() end },
@@ -286,10 +287,13 @@ function S.StartSession()
     ns.After(ns.Random(55, 110), function() Category("cooldowns", true) end)
     ns.After(ns.Random(45, 90), function() Category("joined", true) end)
     ns.After(45, S.RequestBlacklist)
+    ns.After(50, S.RequestPugs)                   -- (fixed times: no new random call that would shift the others)
+    ns.After(75, function() Category("pugs", true) end)
     ns.After(60, function() ns.PurgeDeparted() end)   -- people who left the guild
     local function Hourly()
         for _, c in ipairs(HOURLY) do S.Gated(c[1], c[2]) end
         S.RequestBlacklist()
+        S.RequestPugs()
         S.RequestTaxes()
         S.AdvertiseStatus()                    -- (always: it is the sign that I am here)
         S.AdvertiseOwnAchievements()
@@ -1874,6 +1878,65 @@ local function HandleBlacklist(text, sender)
 end
 
 ---------------------------------------------------------------------------
+-- PUGs (Pugs.lua): kept by officers, sent over the OFFICER channel only (like the officer notes).
+-- PG|rev|addedAt|gone|spec|name|by|note   one entry (a removal is an entry with gone = 1)
+-- PQ|count|maxRev                         "this is what I have": an officer with more or newer entries answers with PG messages
+---------------------------------------------------------------------------
+local function PugMessage(e)
+    local by = ns.CleanText(e.by or ""):gsub("|", ""):sub(1, 30)
+    local name = ns.CleanText(e.name or ""):gsub("|", ""):sub(1, 30)
+    local note = ns.CleanText(e.note or "", true):gsub("|", ""):sub(1, 100)
+    return ("PG|%d|%d|%d|%s|%s|%s|%s"):format(e.rev or 0, e.addedAt or 0, e.gone and 1 or 0, e.spec or "", name, by, note)
+end
+
+function S.SendPugEntry(e)
+    if ns.guildName and ns.CanModerate() then Enqueue(PugMessage(e), "OFFICER") end
+end
+
+-- officers repeat the whole list now and then (removals too), so an officer who was away catches up
+function S.AdvertisePugs()
+    if not (ns.CanModerate() and ns.guildName and ns.Pugs) then return end
+    local all = ns.Pugs.All()
+    table.sort(all, function(a, b) return tostring(a.name) < tostring(b.name) end)
+    for i, e in ipairs(all) do
+        if i > 150 then break end
+        Enqueue(PugMessage(e), "OFFICER")
+    end
+end
+
+function S.RequestPugs()
+    if not (ns.CanModerate() and ns.guildName and ns.Pugs) then return end
+    local n, newest = ns.Pugs.Digest()
+    Enqueue(("PQ|%d|%d"):format(n, newest), "OFFICER")
+end
+
+local pugHeard, pugAnswered = -1000, -1000
+local function HandlePugAsk(text, channel)
+    local count, maxRev = text:match("^PQ|(%d+)|(%d+)$")
+    if not count or channel ~= "OFFICER" or not ns.CanModerate() or not ns.Pugs then return end
+    local mine, newest = ns.Pugs.Digest()
+    if mine == 0 then return end
+    if not (newest > tonumber(maxRev) or mine > tonumber(count)) then return end      -- nothing the asker lacks
+    local asked = ns.Now()
+    ns.After(ns.Random(50, 250) / 10, function()
+        if pugHeard > asked then return end                       -- somebody else answered meanwhile
+        if ns.Now() - pugAnswered < 120 then return end
+        pugAnswered = ns.Now()
+        S.AdvertisePugs()
+    end)
+end
+
+local function HandlePug(text, sender, channel)
+    if channel ~= "OFFICER" or not ns.CanModerate() or not ns.Pugs then return end
+    local rev, addedAt, gone, spec, name, by, note = text:match("^PG|(%d+)|(%d+)|([01])|([A-Z_]*)|([^|]+)|([^|]*)|(.*)$")
+    if not rev then return end
+    rev, addedAt = tonumber(rev), tonumber(addedAt)
+    if rev < 1100000000 or rev > ns.Time() + 2 * 86400 or addedAt < 1100000000 or addedAt > ns.Time() + 2 * 86400 then return end
+    pugHeard = ns.Now()
+    ns.Pugs.Apply(name, spec, note, addedAt, gone == "1", rev, by)
+end
+
+---------------------------------------------------------------------------
 -- Status for the admin: version, session, message counts, errors. Everybody's addon sends it now and then.
 ---------------------------------------------------------------------------
 local function BuildNumber()
@@ -2359,6 +2422,8 @@ function S.OnMessage(text, sender, channel)
     if kind == "NM" then HandleNote(text, sender, channel) return end
     if kind == "ND" then HandleNoteDigest(text, sender, channel) return end
     if kind == "NP" then HandleOrder(text, sender, channel) return end
+    if kind == "PG" then HandlePug(text, sender, channel) return end
+    if kind == "PQ" then HandlePugAsk(text, channel) return end
     if channel ~= "GUILD" then return end
     if kind == "A|" then HandleAdvert(text, sender)
     elseif kind == "G|" then HandleGet(text)

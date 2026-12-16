@@ -190,6 +190,25 @@ function ns.UI.BuildComposition(page)
     ---------------------------------------------------------------------------
     -- Import / Export: the plan as one line of text
     ---------------------------------------------------------------------------
+    -- Match: the plan becomes my current group (the same groups); disabled when I am not in a group
+    local matchButton = K.NewButton(page, "Match")
+    matchButton:SetSize(52, 22)
+    matchButton:SetPoint("TOPLEFT", page, "TOPLEFT", 562, -66)
+    matchButton:SetScript("OnClick", function()
+        if C.Match() then Refresh() end
+    end)
+    matchButton:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+        GameTooltip:SetText("Match your group", 1, 1, 1)
+        if C.CanMatch() then
+            GameTooltip:AddLine("Fills the planner with your current group, in the same groups, in the smallest raid size that fits everybody. Replaces what is in the planner now.", 0.8, 0.8, 0.8, true)
+        else
+            GameTooltip:AddLine("Join a group first.", 1, 0.5, 0.3)
+        end
+        GameTooltip:Show()
+    end)
+    matchButton:SetScript("OnLeave", function() GameTooltip:Hide() end)
+
     local importButton = K.NewButton(page, "Import")
     importButton:SetSize(52, 22)
     importButton:SetPoint("TOPLEFT", page, "TOPLEFT", 618, -66)
@@ -725,15 +744,16 @@ function ns.UI.BuildComposition(page)
         dragHint:ClearAllPoints()
         local hintX = (rolesText:GetStringWidth() or 0) + 28
         dragHint:SetPoint("LEFT", rolesText, "LEFT", hintX, 0)
-        -- the hint ends before the Import button (the text is cut when there is not enough room)
-        dragHint:SetWidth(math.max(40, 612 - 128 - hintX))
+        -- the hint ends before the Match button (the text is cut when there is not enough room)
+        dragHint:SetWidth(math.max(40, 556 - 128 - hintX))
+        matchButton:SetEnabled(C.CanMatch())
     end
 
     page:SetScript("OnShow", function() Refresh() end)
     ns.UI.RefreshComposition = Refresh
     ns.UI.CompUI = {
         slots = slots, groups = groupFrames, palette = paletteIcons, listFrame = listFrame, list = list, buffs = buffButtons,
-        size = sizeButtons, reset = resetButton, importButton = importButton, exportButton = exportButton,
+        size = sizeButtons, reset = resetButton, matchButton = matchButton, importButton = importButton, exportButton = exportButton,
         stringWin = stringWin, stringBox = stringBox, stringStatus = stringStatus, stringLoad = stringLoad, renameWin = renameWin, renameBox = renameBox, renameSave = renameSave, renameError = renameError, driver = driver, ghost = ghost, partyIcons = partyIcons, roles = rolesText,
         BeginDrag = BeginDrag, Release = Release, panels = panelFrames, PersonMenu = PersonMenu,
     }

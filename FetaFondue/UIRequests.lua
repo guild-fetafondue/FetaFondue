@@ -144,6 +144,7 @@ end
 
 K.OpenMenu, K.CloseMenu, K.OpenMemberMenu = OpenMenu, CloseMenu, OpenMemberMenu
 K.InviteToGroup = InviteToGroup
+K.SendTell = SendTell
 K.OpenRequestMenu, K.CanDeleteRequest = OpenRequestMenu, CanDeleteRequest
 K.RegisterCloser(CloseMenu)
 

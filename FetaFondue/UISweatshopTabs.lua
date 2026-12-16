@@ -122,7 +122,26 @@ cdPage.box:ClearAllPoints()
 cdPage.box:SetPoint("TOPLEFT", cdPage, "TOPLEFT", 0, 0)
 cdPage.box:SetSize(800, 586)
 
+-- a profession or a group of transmutes that was clicked is folded up (only its title stays); clicking it again opens it
+local folded = {}          -- [key] = true
+local cdList
+
 local function CooldownRow(row, item)
+    if item.kind == "hdr" then
+        PlainRow(row, item)
+        row:EnableMouse(true)
+        row.onClick = function()
+            folded[item.key] = not folded[item.key] or nil
+            cdList:Render(ns.UI.CooldownItems(), true)
+        end
+        row.onEnter = function(self)
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+            GameTooltip:AddLine(item.title, 1, 0.82, 0)
+            GameTooltip:AddLine(folded[item.key] and "Click to show the cooldowns." or "Click to fold them up.", 0.6, 0.6, 0.6)
+            GameTooltip:Show()
+        end
+        return
+    end
     if item.kind ~= "cd" then
         PlainRow(row, item)
         return
@@ -137,7 +156,7 @@ local function CooldownRow(row, item)
     row.text:SetPoint("RIGHT", row, "RIGHT", -8, 0)
     row.text:SetText(CharName(item.guid, item.member) .. "  " .. Gray(item.spellName))
 end
-local cdList = K.CreateScrollList(cdPage.box, 800 - 12, 586 - 16, 22, CooldownRow, { stripes = true, insideTrack = true })
+cdList = K.CreateScrollList(cdPage.box, 800 - 12, 586 - 16, 22, CooldownRow, { stripes = true, insideTrack = true })
 cdList.frame:SetPoint("TOPLEFT", cdPage.box, "TOPLEFT", 6, -8)
 
 -- the icon of a spell (the game's own picture of it), nil when the game does not give one
@@ -180,14 +199,22 @@ local function ItemIcon(id)
     return tex
 end
 
+-- the small plus (folded up) or minus (open) in front of a title
+local function FoldIcon(isFolded)
+    return "|TInterface\\Buttons\\UI-" .. (isFolded and "Plus" or "Minus") .. "Button-Up:14|t"
+end
+
 local function BuildCooldownItems()
     local S = ns.Specs
     local items = {}
     local function Add(r) items[#items + 1] = { kind = "cd", guid = r.guid, member = r.member, left = r.left, spellName = S.CooldownName(r.spell) } end
     for _, g in ipairs(S.ListByProfession()) do
-        items[#items + 1] = { height = 30, font = "GameFontNormalLarge", indent = 6,
-            text = ("|T%s:20|t  %s  %s"):format(ProfIcon(g.key), g.name, Gray("(" .. #g.rows .. ")")) }
-        if g.key == "171" then
+        local pkey = "p" .. g.key
+        items[#items + 1] = { kind = "hdr", key = pkey, title = g.name, height = 30, font = "GameFontNormalLarge", indent = 6,
+            text = ("%s  |T%s:20|t  %s  %s"):format(FoldIcon(folded[pkey]), ProfIcon(g.key), g.name, Gray("(" .. #g.rows .. ")")) }
+        if folded[pkey] then
+            -- (nothing below it)
+        elseif g.key == "171" then
             -- Alchemy: one group per kind of transmute (a group with nobody ready or waiting is simply not there), the groups in alphabetical
             -- order, inside a group the shortest wait first
             local cats, order = {}, {}
@@ -207,9 +234,12 @@ local function BuildCooldownItems()
                 local iconSpell = S.TRANSMUTE_ICON[name]
                 local itemId = S.TRANSMUTE_ITEM_ICON[name]
                 local icon = (itemId and ItemIcon(itemId)) or (iconSpell and SpellIcon(iconSpell)) or ProfIcon(g.key)
-                items[#items + 1] = { height = 24, font = SubheadFont(), indent = 22,
-                    text = ("|T%s:16|t  %s  %s"):format(icon, name, Gray("(" .. #rows .. ")")) }
-                for _, r in ipairs(rows) do Add(r) end
+                local gkey = "t" .. g.key .. ":" .. name
+                items[#items + 1] = { kind = "hdr", key = gkey, title = name, height = 24, font = SubheadFont(), indent = 22,
+                    text = ("%s  |T%s:16|t  %s  %s"):format(FoldIcon(folded[gkey]), icon, name, Gray("(" .. #rows .. ")")) }
+                if not folded[gkey] then
+                    for _, r in ipairs(rows) do Add(r) end
+                end
             end
         else
             for _, r in ipairs(g.rows) do Add(r) end

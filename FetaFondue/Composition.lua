@@ -203,6 +203,77 @@ function C.Reset()
     p.slots = {}
 end
 
+-- "Match": the groups of the plan become the groups I am in right now. The plan is as small as it can be (10, 20 or 40) for the number of
+-- people; in a raid everybody stands in the group of the raid (when the raid uses a group number the plan does not have, the raid's groups
+-- are put next to each other from the first one); in a party everybody is in group 1. Whatever stood in the plan before is replaced.
+-- Returns the number of people placed, or nil and why not.
+function C.CanMatch()
+    local grouped = false
+    pcall(function() grouped = IsInGroup() == true end)
+    return grouped
+end
+
+function C.Match()
+    if not C.CanMatch() then return nil, "You are not in a group." end
+    C.Refresh()
+    local list = C.members or {}
+    local n = #list
+    if n < 2 then return nil, "You are not in a group." end
+    local size = (n <= 10 and 10) or (n <= 20 and 20) or 40
+    if n > 40 then return nil, "A raid has at most 40 people." end
+    local raid = false
+    pcall(function() raid = IsInRaid() == true end)
+    -- the raid group of everybody (by the character's GUID: I am "player" in my list but a raid unit in the raid)
+    local groupOf = {}
+    if raid then
+        local count = 0
+        pcall(function() count = GetNumGroupMembers() or 0 end)
+        for i = 1, count do
+            pcall(function()
+                local guid = UnitGUID("raid" .. i)
+                local _, _, subgroup = GetRaidRosterInfo(i)
+                if guid and tonumber(subgroup) then groupOf[guid] = tonumber(subgroup) end
+            end)
+        end
+    end
+    local sub, used, maxSub = {}, {}, 1
+    for _, m in ipairs(list) do
+        local g = (m.guid and groupOf[m.guid]) or 1
+        if g < 1 or g > 8 then g = 1 end
+        sub[m.key] = g
+        used[g] = true
+        if g > maxSub then maxSub = g end
+    end
+    local map = {}
+    if maxSub <= size / 5 then
+        for g in pairs(used) do map[g] = g end
+    else
+        local order = {}
+        for g in pairs(used) do order[#order + 1] = g end
+        table.sort(order)
+        for rank, g in ipairs(order) do map[g] = rank end
+    end
+    local p = Plan()
+    p.size = size
+    p.slots = {}
+    local filled = {}
+    for _, m in ipairs(list) do
+        local g = map[sub[m.key]]
+        local k = (filled[g] or 0) + 1
+        if k > 5 then
+            -- (a group of the raid with more than five cannot be; if the data says so anyway the person goes to the next free place)
+            g = nil
+            for gg = 1, size / 5 do if (filled[gg] or 0) < 5 then g = gg break end end
+            k = g and ((filled[g] or 0) + 1) or 0
+        end
+        if g then
+            filled[g] = k
+            p.slots[(g - 1) * 5 + k] = { key = m.key }
+        end
+    end
+    return n
+end
+
 ---------------------------------------------------------------------------
 -- My group
 ---------------------------------------------------------------------------
