@@ -3,7 +3,7 @@ local ns = select(2, ...)
 local K = ns.K
 
 ---------------------------------------------------------------------------
--- The main window: tabs on the left (Dashboard, Sweatshop, Analytics, Events), the page of the selected tab on the right.
+-- The main window: tabs on the left (Dashboard, Sweatshop, Analytics, Events, Guild Bank), the page of the selected tab on the right.
 -- Dashboard = stats, who is online, open requests. Sweatshop = who can craft what, and requests.
 ---------------------------------------------------------------------------
 local MAIN_W, MAIN_H = 1012, 704
@@ -30,6 +30,8 @@ K.achievementsPanel = K.NewPanel("FetaFondueAchievements", content, 800, 620)
 K.achievementsPanel:SetAllPoints(content)
 K.calendarPanel = K.NewPanel("FetaFondueCalendar", content, 800, 620)
 K.calendarPanel:SetAllPoints(content)
+K.guildBankPanel = K.NewPanel("FetaFondueGuildBank", content, 800, 620)
+K.guildBankPanel:SetAllPoints(content)
 K.managementPanel = K.NewPanel("FetaFondueManagement", content, 800, 620)
 K.managementPanel:SetAllPoints(content)
 K.adminPanel = K.NewPanel("FetaFondueAdmin", content, 800, 620)
@@ -57,6 +59,7 @@ local tabs = {
     { id = "analytics", label = "Analytics", icon = "Interface\\Icons\\INV_Misc_Book_09", panel = K.analyticsPanel },
     { id = "achievements", label = "Achievements", icon = "Interface\\Icons\\Achievement_Level_60", panel = K.achievementsPanel },
     { id = "calendar", label = "Events", icon = "Interface\\Icons\\INV_Misc_PocketWatch_01", panel = K.calendarPanel },
+    { id = "guildbank", label = "Guild Bank", icon = "Interface\\Icons\\INV_Misc_Coin_01", panel = K.guildBankPanel },
     -- only for officers and the guild master
     { id = "management", label = "Management", icon = "Interface\\Icons\\INV_Misc_Note_06", panel = K.managementPanel,
       visible = function() return ns.CanModerate() end },
@@ -162,6 +165,7 @@ function ns.UI.SelectTab(id)
         if id == "management" and ns.UI.OnManagementShown then ns.UI.OnManagementShown() end
         if id == "admin" and ns.UI.RefreshAdmin then ns.UI.RefreshAdmin() end
         if id == "achievements" and ns.UI.RefreshAchievements then ns.UI.RefreshAchievements() end
+        if id == "guildbank" and ns.UI.RefreshGuildBank then ns.UI.RefreshGuildBank() end
     end
 end
 
@@ -203,6 +207,7 @@ function ns.RefreshUI()
         if ns.UI.RefreshAnalytics then ns.UI.RefreshAnalytics() end
         if ns.UI.RefreshAdmin then ns.UI.RefreshAdmin() end
         if ns.UI.RefreshAchievements then ns.UI.RefreshAchievements() end
+        if ns.UI.RefreshGuildBank then ns.UI.RefreshGuildBank() end
         if ns.UI.RefreshComposition then ns.UI.RefreshComposition() end
     end
     if ns.UI.RefreshWelcome then ns.UI.RefreshWelcome() end
@@ -215,6 +220,7 @@ end
 ---------------------------------------------------------------------------
 local function RefreshDetailViews(id)
     ns.UI.RefreshProfessionDetail()
+    if ns.UI.RefreshGuildBank then ns.UI.RefreshGuildBank() end
     ns.UI.RefreshSweatshop(true)                 -- item colors and icons in the lists
     ns.UI.RefreshProfessionView(true)
     if ns.UI.RefreshInspect then ns.UI.RefreshInspect() end

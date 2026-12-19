@@ -59,6 +59,12 @@ for _, c in ipairs(CLASSES) do
     Add({ key = "L:" .. c[1] .. ":60", group = "class", kind = "person", class = c[1], className = c[2], label = "Master " .. c[2], icon = c[3],
         desc = ("The first in the guild to reach level 60 on a %s."):format(c[2]) })
 end
+-- The secret one: not in the list until the guild has earned it (never shown greyed out). Johnny Kashor and Donnie Brasco both on level 60.
+-- (The key has the shape of the others so that it travels in the same messages; it is not a level 60 award of a class.)
+A.SECRET_KEY = "L:SECRET:1"
+A.SECRET_PAIR = { "Johnny Kashor", "Donnie Brasco" }
+Add({ key = A.SECRET_KEY, group = "class", kind = "secret", secret = true, label = "They fucking did it!", icon = "Interface\\AddOns\\FetaFondue\\Media\\secret.tga",
+    desc = "Brasco and Kashor actually levelled to 60." })
 for _, p in ipairs(PROFS) do
     Add({ key = ("P:%d:300"):format(p[1]), group = "craft", kind = "person", profession = p[1], label = "Artisan " .. p[4], icon = p[3],
         desc = ("The first in the guild to reach 300 skill in %s."):format(p[2]) })
@@ -184,6 +190,29 @@ function A.LateClaim(key, guid)
     return A.MostHaveIt(firstTs)
 end
 
+-- From 1.1.32: a level 60 award (Master <class>) is only given to a character that was SEEN below level 60 while it was in this guild
+-- (somebody who joins at 60 did not level up in the guild). It is remembered per guild: in the roster scan and for my own character.
+-- A claim that comes with the exact time (the sender saw the level up happen) is believed without that.
+local function Below60Store()
+    local g = ns.guildName
+    local gd = ns.DB and g and ns.DB.guilds[g]
+    if not gd then return nil end
+    gd.below60 = gd.below60 or {}
+    return gd.below60
+end
+function A.NoteBelow60(guid, level)
+    level = tonumber(level)
+    local st = Below60Store()
+    if st and guid and level and level < 60 and not st[guid] then st[guid] = true end
+end
+function A.SeenBelow60(guid)
+    local st = Below60Store()
+    if st and st[guid] then return true end
+    local gd = ns.DB and ns.guildName and ns.DB.guilds[ns.guildName]
+    local lvl = gd and gd.levels and tonumber(gd.levels[guid])
+    return lvl ~= nil and lvl < 60
+end
+
 -- Remember that a character earned something (from the game for my own, from a message for the others).
 -- Only the earliest date per character and achievement is kept. Returns true when something changed.
 function A.Record(key, guid, name, ts, quiet, timeKnown)
@@ -198,6 +227,7 @@ function A.Record(key, guid, name, ts, quiet, timeKnown)
     local revoked = A.RevokedAt(key, guid)
     if revoked and ts <= revoked then return false end
     if not timeKnown and A.LateClaim(key, guid) then return false end
+    if key:find("^L:%u+:60$") and not timeKnown and not A.SeenBelow60(guid) then return false end
     name = tostring(name or "?"):gsub("[|]", ""):sub(1, 40)
     store[key] = store[key] or {}
     local old = store[key][guid]
@@ -224,6 +254,8 @@ function A.Record(key, guid, name, ts, quiet, timeKnown)
     if not quiet and firstEver and ns.Time() - ts < 3 * 86400 then
         if def.kind == "raid" then
             ns.Print(("The guild has cleared %s for the first time!"):format(A.Label(key)))
+        elseif def.secret then
+            ns.Print(("Secret achievement: %s %s"):format(A.Label(key), def.desc))
         else
             ns.Print(("%s is the first in the guild to earn %s!"):format(name, A.Label(key)))
         end
@@ -315,11 +347,12 @@ function A.CheckOwn(levelNow)
     if level and classFile then
         local before = lastLevel
         lastLevel = level
+        if ns.guildName then A.NoteBelow60(ns.myGUID, level) end
         local key = "L:" .. classFile .. ":60"
         if level >= 60 and byKey[key] and not (store[key] and store[key][ns.myGUID]) then
             local live = before ~= nil and before < 60
-            A.Record(key, ns.myGUID, ns.me, ns.Time(), not live, live)
-            ShareMine(key, ns.Time(), live)
+            -- (shared only when it was accepted: a refused claim, such as a level 60 never seen below 60 in the guild, is not sent on)
+            if A.Record(key, ns.myGUID, ns.me, ns.Time(), not live, live) then ShareMine(key, ns.Time(), live) end
         end
     end
     -- 300 skill in a profession
@@ -557,11 +590,14 @@ function A.ScanRoster()
     if not sessionBefore and ns.worldReady then sessionBefore = {} end
     local newSession = sessionBefore and not A.sessionLevels
     A.sessionLevels = sessionBefore
+    local pair = {}
     for _, e in ipairs(roster.list) do
         local level = tonumber(e.level)
         if e.guid and e.class and level then
             local before = (not newSession and sessionBefore) and sessionBefore[e.guid] or nil
             if sessionBefore then sessionBefore[e.guid] = level end
+            A.NoteBelow60(e.guid, gd.levels[e.guid])        -- (the level of the last look: below 60 then = he was seen below 60 in the guild)
+            A.NoteBelow60(e.guid, level)
             gd.levels[e.guid] = level
             local key = "L:" .. e.class .. ":60"
             if level >= 60 and byKey[key] and not (store[key] and store[key][e.guid]) then
@@ -569,6 +605,22 @@ function A.ScanRoster()
                 if A.Record(key, e.guid, ns.DisplayName(e.name), ns.Time(), not live, live) then
                     if e.guid == ns.myGUID then ShareMine(key, ns.Time(), live) else ShareClaim(key, e.guid) end
                 end
+            end
+            -- the secret one: the two named characters, both on level 60 (seen at the same scan)
+            for i, who in ipairs(A.SECRET_PAIR) do
+                if ns.Squash(ns.DisplayName(e.name)) == ns.Squash(who) then
+                    pair[i] = { guid = e.guid, level = level, crossed = before ~= nil and before < 60 and level >= 60 }
+                end
+            end
+        end
+    end
+    if pair[1] and pair[2] and pair[1].level >= 60 and pair[2].level >= 60 then
+        local live = pair[1].crossed or pair[2].crossed
+        local holder = pair[2]
+        local k = A.SECRET_KEY
+        if not (store[k] and store[k][holder.guid]) then
+            if A.Record(k, holder.guid, A.SECRET_PAIR[2], ns.Time(), not live, live) then
+                if holder.guid == ns.myGUID then ShareMine(k, ns.Time(), live) else ShareClaim(k, holder.guid) end
             end
         end
     end
@@ -699,12 +751,14 @@ function A.Rows()
             if def.group == group[1] then
                 local holders = A.Holders(def.key)
                 local item = { def = def, holders = holders, first = holders[1] }
-                if def.kind == "raid" then
+                if def.secret and not item.first then item = nil end        -- the secret one is not shown until somebody earned it
+                if not item then
+                elseif def.kind == "raid" then
                     item.done, item.total, item.steps = A.RaidProgress(def.key)
                     -- with steps from the game it is completed only when every step is met
                     if item.total > 0 and item.done < item.total then item.holders, item.first = {}, nil end
                 end
-                rows[#rows + 1] = item
+                if item then rows[#rows + 1] = item end
             end
         end
     end

@@ -47,6 +47,8 @@ local function Tip(owner, item)
                 GameTooltip:AddLine(icon .. step.name .. when, step.done and 1 or 0.6, step.done and 1 or 0.6, step.done and 1 or 0.6)
             end
         end
+    elseif def.secret and first then
+        GameTooltip:AddLine(date(first.time and "%Y-%m-%d %H:%M" or "%Y-%m-%d", first.ts), 1, 0.82, 0)
     elseif first then
         GameTooltip:AddLine(("First: %s   %s"):format(first.name or "?", date(first.time and "%Y-%m-%d %H:%M" or "%Y-%m-%d", first.ts)), 1, 0.82, 0)
     else

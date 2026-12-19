@@ -670,7 +670,7 @@ local EVENTS = {
     "PLAYER_ENTERING_WORLD", "GET_ITEM_INFO_RECEIVED",
     "ZONE_CHANGED_NEW_AREA", "INSPECT_READY", "SPELL_DATA_LOAD_RESULT", "ENCOUNTER_END", "BOSS_KILL", "LFG_COMPLETION_REWARD",
     "SCENARIO_CRITERIA_UPDATE", "SCENARIO_UPDATE", "PLAYER_MONEY", "MAIL_INBOX_UPDATE", "PLAYER_LEVEL_UP",
-    "MAIL_SHOW", "MAIL_CLOSED", "TRADE_SHOW", "TRADE_CLOSED", "GUILDBANKFRAME_OPENED", "GUILDBANKFRAME_CLOSED", "GUILDBANK_UPDATE_MONEY",
+    "MAIL_SHOW", "MAIL_CLOSED", "TRADE_SHOW", "TRADE_CLOSED", "GUILDBANKFRAME_OPENED", "GUILDBANKFRAME_CLOSED", "GUILDBANK_UPDATE_MONEY", "GUILDBANKBAGSLOTS_CHANGED",
     "PLAYER_INTERACTION_MANAGER_FRAME_SHOW", "PLAYER_INTERACTION_MANAGER_FRAME_HIDE",
 }
 -- pcall: if this client lacks one of the events we skip it instead of erroring.
@@ -1133,6 +1133,8 @@ SlashCmdList["FETAFONDUE"] = function(input)
         ns.RefreshUI()
     elseif cmd == "bank" then
         ns.Stats.BankProbe()
+    elseif cmd == "gbank" then
+        ns.GuildBank.Probe()
     elseif cmd == "taxes" then
         ns.Taxes.Probe((input or ""):match("^%s*%S+%s*(.-)%s*$"))
     elseif cmd == "stats" then
@@ -1156,6 +1158,6 @@ SlashCmdList["FETAFONDUE"] = function(input)
             ns.Print("Usage: /ff addboss <final boss name>")
         end
     else
-        ns.Print("Commands: /ff (open/close), /ff sweatshop, /ff welcome, /ff scan, /ff sync, /ff stats, /ff login, /ff whoami, /ff shitlist, /ff blocked, /ff achievements, /ff resetach (admin), /ff toast [on|off], /ff raids, /ff addraidboss <onyxia|hyjal|barrow> <boss name or id>, /ff addraidid <onyxia|hyjal|barrow> <instance id>, /ff raidcrit <raid> <ignore|use> <step number>, /ff invitelog, /ff taint [off], /ff debug, /ff cds, /ff taxes [read|rank <n>|nag], /ff statprobe, /ff probe, /ff talentprobe [view [specID]], /ff demo, /ff addzone <dungeon|raid|capital> <zone>, /ff addboss <name>")
+        ns.Print("Commands: /ff (open/close), /ff sweatshop, /ff welcome, /ff scan, /ff sync, /ff stats, /ff login, /ff whoami, /ff shitlist, /ff blocked, /ff achievements, /ff resetach (admin), /ff toast [on|off], /ff raids, /ff addraidboss <onyxia|hyjal|barrow> <boss name or id>, /ff addraidid <onyxia|hyjal|barrow> <instance id>, /ff raidcrit <raid> <ignore|use> <step number>, /ff invitelog, /ff taint [off], /ff debug, /ff cds, /ff taxes [read|rank <n>|nag], /ff gbank, /ff statprobe, /ff probe, /ff talentprobe [view [specID]], /ff demo, /ff addzone <dungeon|raid|capital> <zone>, /ff addboss <name>")
     end
 end

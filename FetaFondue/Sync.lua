@@ -283,6 +283,7 @@ function S.StartSession()
     ns.After(ns.Random(40, 80), function() Category("bank", true) end)
     ns.After(85, function() Category("taxes", true) end)       -- (fixed times: the taxes are small and a new random call would shift the others)
     ns.After(48, S.RequestTaxes)
+    ns.After(52, S.RequestGuildBank)
     ns.After(ns.Random(50, 100), function() Category("specs", true) end)
     ns.After(ns.Random(55, 110), function() Category("cooldowns", true) end)
     ns.After(ns.Random(45, 90), function() Category("joined", true) end)
@@ -295,6 +296,7 @@ function S.StartSession()
         S.RequestBlacklist()
         S.RequestPugs()
         S.RequestTaxes()
+        S.RequestGuildBank()
         S.AdvertiseStatus()                    -- (always: it is the sign that I am here)
         S.AdvertiseOwnAchievements()
         ns.PurgeDeparted()
@@ -1121,6 +1123,50 @@ local function HandleGuildBank(text)
     ts = math.min(tonumber(ts), ns.Time() + 600)            -- (a time that has not come yet is not believed)
     by = ns.CleanText(by)
     if ns.Stats and ns.Stats.NoteGuildBank and ns.Stats.NoteGuildBank(money, ts, by) then Refresh() end
+end
+
+-- The things in the guild bank (GuildBank.lua): the snapshot of a tab is a header (GH) and its pieces (GD), the newest wins on every client.
+-- Whoever opens the bank sends the tabs that changed; somebody who logs in asks (GQ) and a guildmate with a newer snapshot answers.
+local gbHeard, gbRelayed = -1000, -1000
+function S.AdvertiseGuildBank(tabs)
+    if not (ns.guildName and started and ns.GuildBank) then return end
+    for _, msg in ipairs(ns.GuildBank.Messages(tabs)) do Enqueue(msg, "GUILD") end
+    gbRelayed = ns.Now()
+end
+
+-- I looked into the bank: tell the guild what changed
+function S.OnGuildBankItems(tabs)
+    if started then S.AdvertiseGuildBank(tabs) end
+end
+
+function S.RequestGuildBank()
+    if not (ns.guildName and started and ns.GuildBank) then return end
+    Enqueue(("GQ|%d"):format(ns.GuildBank.Newest()), "GUILD")
+end
+
+local function HandleGuildBankAsk(text)
+    local newest = tonumber(text:match("^GQ|(%d+)$"))
+    if not (newest and ns.GuildBank) then return end
+    if ns.GuildBank.Newest() <= newest then return end          -- nothing the asker lacks
+    local asked = ns.Now()
+    ns.After(ns.Random(60, 300) / 10, function()
+        if gbHeard > asked then return end                       -- somebody else answered meanwhile
+        if ns.Now() - gbRelayed < 120 then return end
+        S.AdvertiseGuildBank()
+    end)
+end
+
+local function HandleGuildBankHeader(text)
+    local ts, tab, parts, icon, by, name = text:match("^GH|(%d+)|(%d+)|(%d+)|(%d+)|([^|]*)|(.*)$")
+    if not (ts and ns.GuildBank) then return end
+    gbHeard = ns.Now()
+    if ns.GuildBank.ReceiveHeader(ts, tab, parts, icon, by, name) then Refresh() end
+end
+
+local function HandleGuildBankChunk(text)
+    local ts, tab, part, items = text:match("^GD|(%d+)|(%d+)|(%d+)|(.*)$")
+    if not (ts and ns.GuildBank) then return end
+    if ns.GuildBank.ReceiveChunk(ts, tab, part, items) then Refresh() end
 end
 
 ---------------------------------------------------------------------------
@@ -2442,6 +2488,9 @@ function S.OnMessage(text, sender, channel)
     elseif kind == "S|" then HandleGameStats(text)
     elseif kind == "PV" then HandlePvP(text)
     elseif kind == "GB" then HandleGuildBank(text)
+    elseif kind == "GH" then HandleGuildBankHeader(text)
+    elseif kind == "GD" then HandleGuildBankChunk(text)
+    elseif kind == "GQ" then HandleGuildBankAsk(text)
     elseif kind == "TX" or kind == "TY" then HandleTaxDeposit(text, sender)
     elseif kind == "TM" then HandleTaxManual(text, sender)
     elseif kind == "TL" then HandleTaxSeen(text)

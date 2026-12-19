@@ -122,7 +122,9 @@ function ns.UI.AchievementToast(key, name, guid, ts)
     local label = A.Label(key)
     local when = date("%Y-%m-%d  %H:%M", ts)
     local line1
-    if def.kind == "raid" then
+    if def.secret then
+        line1 = def.desc
+    elseif def.kind == "raid" then
         line1 = ("The guild cleared %s for the first time!"):format(def.place or label)
     else
         local entry = ns.FindRosterEntry(ns.GetRoster(), guid, name)
