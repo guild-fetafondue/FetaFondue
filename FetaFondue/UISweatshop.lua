@@ -442,8 +442,7 @@ local function RenderReagentRow(row, item)
     row.text:SetPoint("RIGHT", row, "RIGHT", -4, 0)
     local name, icon = ItemData(item.id)
     local shown = name or ("item " .. item.id)
-    local have = 0
-    pcall(function() have = GetItemCount(item.id, true) or 0 end)
+    local have = K.ItemCount(item.id) or 0
     local color = have >= item.count and "|cff40ff40" or "|cffff4040"
     row.icon:SetTexture(icon or QUESTION)
     row.text:SetText(("%s%d/%d %s|r"):format(color, have, item.count, shown))
@@ -459,6 +458,7 @@ local function RenderReagentRow(row, item)
 end
 local reagentList = CreateScrollList(view, 276, 160, 32, RenderReagentRow)
 reagentList.frame:SetPoint("TOPLEFT", view, "TOPLEFT", 12, -98)
+local reagentRows = nil          -- what the list shows now, so the counts can be redrawn when the bags change
 
 -- who can craft it (online ones first)
 local playersHeader = view:CreateFontString(nil, "ARTWORK", "GameFontNormal")
@@ -586,6 +586,7 @@ local function RefreshDetails()
         else
             reagentHeader:SetText((TotalsHeader(state.qty, crafts, made):gsub("^Materials", "Reagents")))
         end
+        reagentRows = list
         reagentList:Render(list, true)
     else
         -- no saved details: the game's own tooltip may still name the reagents (names only, no amounts per quantity)
@@ -594,9 +595,11 @@ local function RefreshDetails()
             reagentHeader:SetText("Reagents (from the game's tooltip)")
             local rows = {}
             for _, t in ipairs(named) do rows[#rows + 1] = { kind = "note", text = t } end
+            reagentRows = nil
             reagentList:Render(rows)
         else
             reagentHeader:SetText("Reagents:")
+            reagentRows = nil
             reagentList:Render({ { kind = "note", text = info and "No reagents needed." or "Reagents not known yet (asking guildmates)" } })
         end
     end
@@ -671,6 +674,14 @@ RefreshAll = function(keepScroll)
     end
     RefreshDetails()
     RefreshRequests()
+end
+
+-- the bags changed (bought, looted, crafted, mailed): redraw only the have/needed counts of the open item
+-- (not the whole details, so a quantity being typed stays as it is)
+function ns.UI.RefreshReagentCounts()
+    if root:IsShown() and panel:IsShown() and view:IsShown() and reagentRows then
+        reagentList:Render(reagentRows, true)
+    end
 end
 
 -- keepScroll: do not make the lists jump when data arrives

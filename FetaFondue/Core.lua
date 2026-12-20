@@ -667,7 +667,7 @@ local EVENTS = {
     "ADDON_LOADED", "PLAYER_LOGIN", "GUILD_ROSTER_UPDATE", "CHAT_MSG_ADDON",
     "TRADE_SKILL_SHOW", "TRADE_SKILL_LIST_UPDATE", "TRADE_SKILL_DATA_SOURCE_CHANGED",
     "CRAFT_SHOW", "CRAFT_UPDATE", "NEW_RECIPE_LEARNED", "SKILL_LINES_CHANGED",
-    "PLAYER_ENTERING_WORLD", "GET_ITEM_INFO_RECEIVED",
+    "PLAYER_ENTERING_WORLD", "GET_ITEM_INFO_RECEIVED", "BAG_UPDATE_DELAYED",
     "ZONE_CHANGED_NEW_AREA", "INSPECT_READY", "SPELL_DATA_LOAD_RESULT", "ENCOUNTER_END", "BOSS_KILL", "LFG_COMPLETION_REWARD",
     "SCENARIO_CRITERIA_UPDATE", "SCENARIO_UPDATE", "PLAYER_MONEY", "MAIL_INBOX_UPDATE", "PLAYER_LEVEL_UP",
     "MAIL_SHOW", "MAIL_CLOSED", "TRADE_SHOW", "TRADE_CLOSED", "GUILDBANKFRAME_OPENED", "GUILDBANKFRAME_CLOSED", "GUILDBANK_UPDATE_MONEY", "GUILDBANKBAGSLOTS_CHANGED",
@@ -920,6 +920,17 @@ end
 -- the group changed: the composition planner (Management > Planner) looks at it again
 ns.HookEvent("GROUP_ROSTER_UPDATE", function() if ns.Composition and ns.Composition.OnRoster then ns.Composition.OnRoster() end end)
 function ns.GET_ITEM_INFO_RECEIVED() if ns.UI and ns.UI.OnItemData then ns.UI.OnItemData() end end
+-- the bags changed: the have/needed counts of reagents on screen are read again (one redraw for a burst of changes)
+local bagRefreshQueued = false
+function ns.BAG_UPDATE_DELAYED()
+    if bagRefreshQueued then return end
+    bagRefreshQueued = true
+    ns.After(0.3, function()
+        bagRefreshQueued = false
+        if ns.UI and ns.UI.RefreshReagentCounts then ns.UI.RefreshReagentCounts() end
+        if ns.UI and ns.UI.RefreshProfessionDetail then ns.UI.RefreshProfessionDetail() end
+    end)
+end
 function ns.INSPECT_READY(guid) ns.Inspect.OnInspectReady(guid) end
 function ns.SPELL_DATA_LOAD_RESULT() if ns.UI and ns.UI.OnItemData then ns.UI.OnItemData() end end
 

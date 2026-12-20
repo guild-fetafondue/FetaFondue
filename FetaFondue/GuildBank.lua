@@ -278,6 +278,121 @@ function G.ReceiveChunk(ts, tab, part, text)
 end
 
 ---------------------------------------------------------------------------
+-- The note on top of the Guild Bank tab: what the guild needs. Officers and up write it, everybody reads it. One text for the whole guild;
+-- the newest revision wins (a revision is the time of the save, always at least one more than the one it replaces). It travels on the
+-- guild channel in pieces:
+--   GN|rev|part|parts|by|text   a piece of the note (backslash and new line escaped, cut only between characters)
+--   GA|rev                      somebody who logs in asks: this is the newest revision I have (0 = none)
+-- Only an officer's pieces are believed (ns.IsOfficerSender) and only an officer answers an ask, like the raid calendar.
+---------------------------------------------------------------------------
+G.NOTE_MAX, G.NOTE_PIECE, G.NOTE_PARTS = 600, 150, 12
+
+local function NoteStore()
+    local gd = GuildData()
+    return gd
+end
+
+-- { text, rev, by } or nil when nobody has written one
+function G.Note()
+    local gd = NoteStore()
+    local n = gd and gd.gbankNote
+    if n and (n.rev or 0) > 0 then return n end
+    return nil
+end
+
+-- the text cut to what the guild can hold (G.NOTE_MAX letters, G.NOTE_PARTS pieces) and the pieces it travels in
+function G.NotePieces(text)
+    text = (tostring(text or ""):gsub("\r\n?", "\n"))
+    local pieces, cur, kept, chars = {}, "", {}, 0
+    local i, n = 1, #text
+    while i <= n and chars < G.NOTE_MAX do
+        local b = text:byte(i)
+        local len = (b >= 240 and 4) or (b >= 224 and 3) or (b >= 192 and 2) or 1
+        local ch = text:sub(i, i + len - 1)
+        local esc = ch
+        if ch == "\\" then esc = "\\\\" elseif ch == "\n" then esc = "\\n" end
+        if #cur + #esc > G.NOTE_PIECE then
+            pieces[#pieces + 1] = cur
+            cur = ""
+            if #pieces >= G.NOTE_PARTS then break end
+        end
+        cur = cur .. esc
+        kept[#kept + 1] = ch
+        chars = chars + 1
+        i = i + len
+    end
+    if cur ~= "" and #pieces < G.NOTE_PARTS then pieces[#pieces + 1] = cur end
+    return pieces, table.concat(kept)
+end
+
+local function NoteBy(by) return (tostring(by or ""):gsub("[|%c]", ""):sub(1, 25)) end
+
+-- I write the note (officers and up). Returns true when it changed; the caller then tells the guild (ns.Sync.AdvertiseGuildNote).
+function G.SetNote(text)
+    if not (ns.CanModerate and ns.CanModerate()) then return false end
+    local gd = NoteStore()
+    if not gd then return false end
+    local clean = ns.CleanText and ns.CleanText(text, true) or tostring(text or "")
+    local _, kept = G.NotePieces(clean)
+    local old = gd.gbankNote
+    if old and (old.rev or 0) > 0 then
+        if old.text == kept then return false end
+    elseif kept == "" then
+        return false
+    end
+    gd.gbankNote = { text = kept, rev = math.max(ns.Time(), ((old and old.rev) or 0) + 1), by = NoteBy(ns.DisplayName and ns.DisplayName(ns.me) or ns.me) }
+    return true
+end
+
+-- the messages of the note (nil when there is none)
+function G.NoteMessages()
+    local n = G.Note()
+    if not n then return nil end
+    local pieces = G.NotePieces(n.text)
+    if #pieces == 0 then pieces = { "" } end
+    local out = {}
+    for i, piece in ipairs(pieces) do
+        out[#out + 1] = ("GN|%d|%d|%d|%s|%s"):format(n.rev, i, #pieces, NoteBy(n.by), piece)
+    end
+    return out
+end
+
+local noteIncoming, noteIncomingCount = {}, 0          -- [rev] = { parts, got, total, by }
+
+-- one piece of a guildmate's note (the caller has checked that the sender is an officer). Returns true when the note changed.
+function G.ReceiveNotePiece(rev, part, total, by, piece)
+    rev, part, total = tonumber(rev), tonumber(part), tonumber(total)
+    if not (rev and part and total) or total < 1 or total > G.NOTE_PARTS or part < 1 or part > total then return false end
+    if rev < 1100000000 or rev > ns.Time() + 86400 then return false end
+    piece = tostring(piece or "")
+    if #piece > G.NOTE_PIECE + 40 then return false end
+    local gd = NoteStore()
+    if not gd then return false end
+    if rev <= ((gd.gbankNote and gd.gbankNote.rev) or 0) then return false end
+    local inc = noteIncoming[rev]
+    if not inc then
+        if noteIncomingCount >= 4 then noteIncoming, noteIncomingCount = {}, 0 end          -- (a flood of made-up revisions)
+        inc = { parts = {}, got = 0, total = total, by = by }
+        noteIncoming[rev] = inc
+        noteIncomingCount = noteIncomingCount + 1
+    end
+    if inc.total ~= total then return false end
+    if not inc.parts[part] then
+        inc.parts[part] = piece
+        inc.got = inc.got + 1
+    end
+    if inc.got < inc.total then return false end
+    noteIncoming[rev] = nil
+    local ordered = {}
+    for i = 1, inc.total do ordered[i] = inc.parts[i] end
+    local text = (table.concat(ordered):gsub("\\(.)", function(c) if c == "n" then return "\n" end return c end))
+    if ns.CleanText then text = ns.CleanText(text, true) end
+    local _, kept = G.NotePieces(text)
+    gd.gbankNote = { text = kept, rev = rev, by = NoteBy(ns.CleanText and ns.CleanText(inc.by) or inc.by) }
+    return true
+end
+
+---------------------------------------------------------------------------
 -- /ff gbank
 ---------------------------------------------------------------------------
 function G.Probe()

@@ -245,6 +245,7 @@ local HOURLY = {
     { "pugs",     function() S.AdvertisePugs() end },
     { "bossids",  function() S.AdvertiseBossIDs() end },
     { "bank",     function() S.AdvertiseBank() end },
+    { "gnote",    function() S.AdvertiseGuildNote() end },
     { "taxes",    function() S.AdvertiseTaxes() end },
     { "specs",    function() S.AdvertiseSpecs() end },
     { "cooldowns", function() S.AdvertiseCooldowns() end },
@@ -284,6 +285,8 @@ function S.StartSession()
     ns.After(85, function() Category("taxes", true) end)       -- (fixed times: the taxes are small and a new random call would shift the others)
     ns.After(48, S.RequestTaxes)
     ns.After(52, S.RequestGuildBank)
+    ns.After(54, S.RequestGuildNote)                          -- (fixed times, like the bank: no new random call)
+    ns.After(86, function() Category("gnote", true) end)
     ns.After(ns.Random(50, 100), function() Category("specs", true) end)
     ns.After(ns.Random(55, 110), function() Category("cooldowns", true) end)
     ns.After(ns.Random(45, 90), function() Category("joined", true) end)
@@ -297,6 +300,7 @@ function S.StartSession()
         S.RequestPugs()
         S.RequestTaxes()
         S.RequestGuildBank()
+        S.RequestGuildNote()
         S.AdvertiseStatus()                    -- (always: it is the sign that I am here)
         S.AdvertiseOwnAchievements()
         ns.PurgeDeparted()
@@ -1167,6 +1171,45 @@ local function HandleGuildBankChunk(text)
     local ts, tab, part, items = text:match("^GD|(%d+)|(%d+)|(%d+)|(.*)$")
     if not (ts and ns.GuildBank) then return end
     if ns.GuildBank.ReceiveChunk(ts, tab, part, items) then Refresh() end
+end
+
+-- The note on top of the Guild Bank tab (GuildBank.lua): written by officers and up, read by everybody.
+--   GN|rev|part|parts|by|text   a piece of the note        GA|rev   somebody who logs in asks for a newer one
+-- Only officers' pieces are believed and only officers answer (like the raid calendar); the newest revision wins.
+local gnHeard, gnRelayed = -1000, -1000
+function S.AdvertiseGuildNote()
+    if not (ns.guildName and started and ns.GuildBank and ns.CanModerate()) then return end
+    local msgs = ns.GuildBank.NoteMessages()
+    if not msgs then return end
+    for _, msg in ipairs(msgs) do Enqueue(msg, "GUILD") end
+    gnRelayed = ns.Now()
+end
+
+function S.RequestGuildNote()
+    if not (ns.guildName and started and ns.GuildBank) then return end
+    local n = ns.GuildBank.Note()
+    Enqueue(("GA|%d"):format(n and n.rev or 0), "GUILD")
+end
+
+local function HandleGuildNote(text, sender)
+    if not (ns.GuildBank and ns.IsOfficerSender(sender)) then return end
+    local rev, part, total, by, piece = text:match("^GN|(%d+)|(%d+)|(%d+)|([^|]*)|(.*)$")
+    if not rev then return end
+    gnHeard = ns.Now()
+    if ns.GuildBank.ReceiveNotePiece(rev, part, total, by, piece) then Refresh() end
+end
+
+local function HandleGuildNoteAsk(text)
+    local rev = tonumber(text:match("^GA|(%d+)$"))
+    if not (rev and ns.GuildBank and ns.CanModerate()) then return end
+    local mine = ns.GuildBank.Note()
+    if not mine or (mine.rev or 0) <= rev then return end          -- nothing the asker lacks
+    local asked = ns.Now()
+    ns.After(6 + (Hash(tostring(ns.myGUID or ""):reverse()) % 240) / 10, function()          -- (spread over the officers by guid, no random call; reversed, because guids differ at the end and the hash then differs in its last step only)
+        if gnHeard > asked then return end                        -- somebody else answered meanwhile
+        if ns.Now() - gnRelayed < 20 then return end          -- (the note has just gone out: the asker has it by now)
+        S.AdvertiseGuildNote()
+    end)
 end
 
 ---------------------------------------------------------------------------
@@ -2491,6 +2534,8 @@ function S.OnMessage(text, sender, channel)
     elseif kind == "GH" then HandleGuildBankHeader(text)
     elseif kind == "GD" then HandleGuildBankChunk(text)
     elseif kind == "GQ" then HandleGuildBankAsk(text)
+    elseif kind == "GN" then HandleGuildNote(text, sender)
+    elseif kind == "GA" then HandleGuildNoteAsk(text)
     elseif kind == "TX" or kind == "TY" then HandleTaxDeposit(text, sender)
     elseif kind == "TM" then HandleTaxManual(text, sender)
     elseif kind == "TL" then HandleTaxSeen(text)

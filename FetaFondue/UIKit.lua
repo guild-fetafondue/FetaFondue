@@ -347,6 +347,16 @@ local function ItemData(itemID)
     return name, icon, quality
 end
 
+-- how many of an item I carry (bank included). This client may only have the new-style C_Item.GetItemCount and no
+-- global GetItemCount (a missing global inside a pcall made every reagent read 0/N, 1.1.35): try both, never error.
+local function ItemCount(itemID)
+    local fn = (C_Item and C_Item.GetItemCount) or GetItemCount
+    if type(fn) ~= "function" then return nil end
+    local ok, n = pcall(fn, itemID, true)
+    n = ok and tonumber(n) or nil
+    return n
+end
+
 -- ask the game for the items of every recipe we know (results, materials), a few at a time
 local preloading = false
 local function PreloadItems()
@@ -613,7 +623,7 @@ local function CreateScrollList(parent, width, height, rowHeight, renderRow, opt
         track:Show()
         local thumbH = math.max(24, height * height / (height + range))
         thumb:SetHeight(thumbH)
-        local pos = (tonumber(sf:GetVerticalScroll()) or 0) / range
+        local pos = math.max(0, math.min(1, (tonumber(sf:GetVerticalScroll()) or 0) / range))     -- (the content just got shorter: the old scroll can be past the new end for a moment, the thumb stays on its track)
         thumb:ClearAllPoints()
         thumb:SetPoint("TOP", track, "TOP", 0, -pos * (height - thumbH))
     end
@@ -767,7 +777,7 @@ local function AttachScrollbar(sf, parent, height, x, y)
         local view = tonumber(sf:GetHeight()) or height
         local thumbH = math.max(24, height * view / (view + range))
         thumb:SetHeight(thumbH)
-        local pos = (tonumber(sf:GetVerticalScroll()) or 0) / range
+        local pos = math.max(0, math.min(1, (tonumber(sf:GetVerticalScroll()) or 0) / range))     -- (the content just got shorter: the old scroll can be past the new end for a moment, the thumb stays on its track)
         thumb:ClearAllPoints()
         thumb:SetPoint("TOP", track, "TOP", 0, -pos * (height - thumbH))
     end
@@ -893,6 +903,7 @@ ns.K = {
     Key = Key,
     GuildTitle = GuildTitle,
     ItemData = ItemData,
+    ItemCount = ItemCount,
     RecipeIcon = RecipeIcon,
     MaterialLines = MaterialLines,
     ColoredRecipeName = ColoredRecipeName,

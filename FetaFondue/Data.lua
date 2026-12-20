@@ -188,6 +188,10 @@ ns.RAID_CLEARS = {
     { key = "R:ONYXIA", short = "onyxia", names = { "onyxia's lair" }, ids = { 249 }, final = { "onyxia" }, finalIDs = {} },
     { key = "R:HYJAL", short = "hyjal", names = { "hyjal summit", "the battle for mount hyjal", "mount hyjal" }, ids = { 534 }, final = { "archimonde" }, finalIDs = {} },
     { key = "R:BARROW", short = "barrow", names = { "barrow deeps", "the barrow deeps" }, ids = {}, final = {}, finalIDs = {} },
+    -- Umbrinoth, the optional secret boss of the Barrow Deeps: no raid of his own (no instance names or ids: the Deeps are the raid above), a boss with
+    -- an achievement of his own. `sideOf` marks that: his kill (in any raid, with 5 or more guildies; the game's name is "Umbrinoth", or add the
+    -- encounter id with /ff addraidboss umbrinoth <id>) is the guild's achievement, and is no raid clear.
+    { key = "R:UMBRINOTH", short = "umbrinoth", sideOf = "R:BARROW", names = {}, ids = {}, final = { "umbrinoth" }, finalIDs = {} },
 }
 
 -- The officer who is the master looter of the guild's raids (when he is in the raid and is not the one who invites everybody).

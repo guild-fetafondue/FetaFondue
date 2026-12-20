@@ -125,7 +125,7 @@ function ns.UI.AchievementToast(key, name, guid, ts)
     if def.secret then
         line1 = def.desc
     elseif def.kind == "raid" then
-        line1 = ("The guild cleared %s for the first time!"):format(def.place or label)
+        line1 = def.toast or ("The guild cleared %s for the first time!"):format(def.place or label)
     else
         local entry = ns.FindRosterEntry(ns.GetRoster(), guid, name)
         line1 = ("%s is the first in the guild!"):format(ClassColored(ns.DisplayName(name or "?"), entry and entry.class))

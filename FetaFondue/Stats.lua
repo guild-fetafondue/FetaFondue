@@ -778,6 +778,18 @@ local function OnRaidBossDown(name, encounterID)
             Credit("b")
         end
     end
+    -- a boss with an achievement of his own inside a raid (Umbrinoth in the Barrow Deeps): not the last boss of the raid, so no raid clear and no steps.
+    -- Recorded by every addon in the group that sees it (the same from several is one), whatever the instance is called in the client's language.
+    if A then
+        local lname = Lc(name)
+        for _, side in ipairs(ns.RAID_CLEARS or {}) do
+            if side.sideOf then
+                local hit = IsRaidFinal(side, lname, encounterID)
+                for _, n in ipairs(side.final) do if lname:find(n, 1, true) then hit = true end end
+                if hit then A.RecordRaidClear(side.key) end
+            end
+        end
+    end
     if not raid or not A then return true end
     if not A.criteriaRead then A.ScanRaidCriteria() end                   -- (the game's steps, if they were not asked yet)
     -- the raids-cleared counter of the dashboard: every clear counts, not only the first. One clear = its last boss dies with RAID_MIN or more

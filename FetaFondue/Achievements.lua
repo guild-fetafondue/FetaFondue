@@ -34,10 +34,13 @@ local PROFS = {
     { 393, "Skinning", "Interface\\Icons\\INV_Misc_Pelt_Wolf_01", "Skinner" }, { 185, "Cooking", "Interface\\Icons\\INV_Misc_Food_15", "Cook" },
     { 356, "Fishing", "Interface\\Icons\\Trade_Fishing", "Angler" }, { 129, "First Aid", "Interface\\Icons\\Spell_Holy_SealOfSacrifice", "First Aider" },
 }
--- the raids: key, picture, name, what it is (how a raid is recognised is in Data.lua: ns.RAID_CLEARS); the icon also tells which
+-- the raids: key, picture, name, what it is, [description], [text of the toast] (how a raid is recognised is in Data.lua: ns.RAID_CLEARS); the icon also tells which
 -- of the game's raid achievements is meant (they are listed in the game's category GAME_RAID_CATEGORY)
 local RAIDS = {
     { "R:BARROW", 1417431, "Conqueror of the Deeps", "the Barrow Deeps" },
+    -- the secret boss of the Barrow Deeps: its own achievement, tracked by the addon only (no game achievement is read for it; see sideOf in Data.lua)
+    { "R:UMBRINOTH", "Interface\\AddOns\\FetaFondue\\Media\\umbrinoth.tga", "Not so secret now, eh?", "Umbrinoth",
+        "First guild kill of Umbrinoth in the Barrow Deeps.", "The guild killed Umbrinoth for the first time!" },
     { "R:HYJAL", 409547, "Conqueror of the Wilds", "Hyjal Summit" },
     { "R:ONYXIA", 254650, "Conqueror of the Lair", "Onyxia's Lair" },
 }
@@ -70,8 +73,8 @@ for _, p in ipairs(PROFS) do
         desc = ("The first in the guild to reach 300 skill in %s."):format(p[2]) })
 end
 for _, r in ipairs(RAIDS) do
-    Add({ key = r[1], group = "raid", kind = "raid", place = r[4], label = r[3], icon = r[2],
-        desc = ("First guild clear of %s (the last boss killed with 5 or more guildies in the group)."):format(r[4]) })
+    Add({ key = r[1], group = "raid", kind = "raid", place = r[4], label = r[3], icon = r[2], toast = r[6],
+        desc = r[5] or ("First guild clear of %s."):format(r[4]) })
 end
 A.defs, A.byKey = defs, byKey
 A.RAID_MIN = 5        -- a raid counts as cleared by the guild when its last boss dies with this many guildies in the group

@@ -167,12 +167,7 @@ local function GetReagentRow(i)
     return row
 end
 
-local function ItemCountOf(itemID)
-    local fn = (C_Item and C_Item.GetItemCount) or GetItemCount
-    if not fn then return nil end
-    local ok, n = pcall(fn, itemID, true)
-    return ok and n or nil
-end
+local function ItemCountOf(itemID) return K.ItemCount(itemID) end
 
 -- bottom: quantity and Request (like Create All / quantity / Create)
 local pvNote = pv:Text("GameFontNormal", 28, -(PV_H - 62), 374, "CENTER")
